@@ -38,7 +38,15 @@ class GetIplayerDownloadService implements AbstractDownloadService {
                 const outputPath = path.join(directory, mp4File.replace(/\.mp4$/, '.mkv'));
 
                 await new Promise<void>((resolve, reject) => {
-                    const ffmpeg = spawn('ffmpeg', ['-y', '-i', inputPath, '-c', 'copy', outputPath]);
+                    // BBC MP4s can contain mov_text subtitles, which Matroska cannot copy directly.
+                    const ffmpeg = spawn('ffmpeg', [
+                        '-nostdin', '-loglevel', 'error', '-y', '-i', inputPath,
+                        '-c', 'copy', '-c:s', 'srt', outputPath,
+                    ]);
+                    let errorOutput = '';
+                    ffmpeg.stderr.on('data', (chunk) => {
+                        errorOutput = (errorOutput + chunk.toString()).slice(-2048);
+                    });
                     ffmpeg.on('close', async (code) => {
                         if (code === 0) {
                             try {
@@ -48,7 +56,7 @@ class GetIplayerDownloadService implements AbstractDownloadService {
                                 reject(new Error(`ffmpeg succeeded but failed to delete original mp4: ${err}`));
                             }
                         } else {
-                            reject(new Error(`ffmpeg exited with code ${code}`));
+                            reject(new Error(`ffmpeg exited with code ${code}: ${errorOutput.trim()}`));
                         }
                     });
                     ffmpeg.on('error', reject);

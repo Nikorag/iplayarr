@@ -60,6 +60,59 @@ describe('YTDLPDownloadService', () => {
     });
   });
 
+  describe('format selection', () => {
+    const mockConfig = (params: Record<string, string>) => {
+      (configService.getParameter as jest.Mock).mockImplementation(async (key: string) => params[key]);
+      (spawn as jest.Mock).mockReturnValue({ stdout: { on: jest.fn() }, stderr: { on: jest.fn() } });
+    };
+
+    const spawnedArgs = (): string[] => (spawn as jest.Mock).mock.calls[0][1];
+
+    it.each([
+      ['mobile', 288],
+      ['web', 396],
+      ['sd', 540],
+      ['hd', 720],
+      ['fhd', 1080],
+    ])('caps the height, not the width, for the %s profile', async (videoQuality, height) => {
+      mockConfig({ YTDLP_EXEC: 'yt-dlp', VIDEO_QUALITY: videoQuality, OUTPUT_FORMAT: 'mkv' });
+
+      await ytdlpDownloadService.download('test-pid', '/fake/dir');
+
+      const args = spawnedArgs();
+      expect(args[args.indexOf('-f') + 1]).toBe(`bestvideo[height<=${height}]+bestaudio`);
+      expect(args.join(' ')).not.toContain('width<=');
+    });
+
+    it('merges into the configured output format', async () => {
+      mockConfig({ YTDLP_EXEC: 'yt-dlp', VIDEO_QUALITY: 'hd', OUTPUT_FORMAT: 'mp4' });
+
+      await ytdlpDownloadService.download('test-pid', '/fake/dir');
+
+      const args = spawnedArgs();
+      expect(args[args.indexOf('--merge-output-format') + 1]).toBe('mp4');
+    });
+
+    it('passes no format filter for an unknown quality profile', async () => {
+      mockConfig({ YTDLP_EXEC: 'yt-dlp', VIDEO_QUALITY: 'not-a-profile', OUTPUT_FORMAT: 'mkv' });
+
+      await ytdlpDownloadService.download('test-pid', '/fake/dir');
+
+      expect(spawnedArgs()).not.toContain('-f');
+      expect(spawnedArgs()).not.toContain('--merge-output-format');
+    });
+
+    it('keeps extra arguments from the yt-dlp executable setting ahead of the filter', async () => {
+      mockConfig({ YTDLP_EXEC: 'yt-dlp --proxy http://proxy:8080', VIDEO_QUALITY: 'hd', OUTPUT_FORMAT: 'mkv' });
+
+      await ytdlpDownloadService.download('test-pid', '/fake/dir');
+
+      const args = spawnedArgs();
+      expect(spawn).toHaveBeenCalledWith('yt-dlp', expect.any(Array));
+      expect(args.slice(0, 4)).toEqual(['--proxy', 'http://proxy:8080', '-f', 'bestvideo[height<=720]+bestaudio']);
+    });
+  });
+
   describe('postProcess', () => {
     it('should remove directory if code is not 0', async () => {
       const directory = '/fake/dir';

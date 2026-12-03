@@ -26,18 +26,20 @@ class YTDLPDownloadService implements AbstractDownloadService {
     async download(pid: string, directory: string): Promise<ChildProcess> {
         const executable: SpawnExecutable = await this.#getExecutable();
         const videoQuality = (await configService.getParameter(IplayarrParameter.VIDEO_QUALITY)) as string;
-        const width_str = qualityProfiles.find(({ id }) => id == videoQuality)?.quality;
+        // A profile's quality is a line count ('720p'), so it caps the frame's height, not its width:
+        // capping the width at 1080 would rule out 1280x720 and fall back to 960x540.
+        const height_str = qualityProfiles.find(({ id }) => id == videoQuality)?.quality;
 
         const outputFormat = await configService.getParameter(IplayarrParameter.OUTPUT_FORMAT) as string;
 
-        if (width_str) {
-            const width = parseInt(width_str);
-            if (!isNaN(width)) {
+        if (height_str) {
+            const height = parseInt(height_str);
+            if (!isNaN(height)) {
                 executable.args.push('-f');
-                executable.args.push(`bestvideo[width<=${width}]+bestaudio`);
+                executable.args.push(`bestvideo[height<=${height}]+bestaudio`);
                 executable.args.push('--merge-output-format');
                 executable.args.push(outputFormat);
-	    }
+            }
         }
 
         const iplayerURL: string = `https://www.bbc.co.uk/iplayer/episode/${pid}`;

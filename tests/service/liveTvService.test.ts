@@ -161,6 +161,10 @@ describe('liveTvService', () => {
                                     subtitle: 'At Six',
                                     synopses: { small: 'Short', medium: 'Medium' },
                                     labels: { category: 'News' },
+                                    images: {
+                                        standard: 'https://ichef.bbci.co.uk/images/ic/{recipe}/p0standard.jpg',
+                                        promotional: 'https://ichef.bbci.co.uk/images/ic/{recipe}/p0promo.jpg',
+                                    },
                                 }),
                                 // Appears in two days' schedules
                                 element('p1', 'News', '2026-10-30T18:00:00.000Z', '2026-10-30T18:30:00.000Z'),
@@ -184,6 +188,32 @@ describe('liveTvService', () => {
             expect(programme['sub-title'][0]._).toBe('At Six');
             expect(programme.desc[0]._).toBe('Medium');
             expect(programme.category[0]._).toBe('News');
+            expect(programme.icon[0].$).toEqual({ src: 'https://ichef.bbci.co.uk/images/ic/640x360/p0standard.jpg' });
+        });
+
+        it('falls back to the promotional image, and leaves out an icon when there is no usable image', async () => {
+            (axios.get as jest.Mock).mockImplementation(async (url: string) => ({
+                data: {
+                    schedule: {
+                        elements: url.includes('/channels/bbc_one_london/')
+                            ? [
+                                element('p1', 'Promo only', '2026-10-30T18:00:00.000Z', '2026-10-30T18:30:00.000Z', {
+                                    images: { promotional: 'https://ichef.bbci.co.uk/images/ic/{recipe}/p0promo.jpg' },
+                                }),
+                                element('p2', 'No images', '2026-10-30T18:30:00.000Z', '2026-10-30T19:00:00.000Z'),
+                                element('p3', 'Not a template', '2026-10-30T19:00:00.000Z', '2026-10-30T19:30:00.000Z', {
+                                    images: { standard: 'https://example.com/fixed.jpg' },
+                                }),
+                            ]
+                            : [],
+                    },
+                },
+            }));
+
+            const { tv } = await parseStringPromise(await liveTvService.buildGuide());
+            const icons = tv.programme.map((p: any) => p.icon?.[0].$.src);
+
+            expect(icons).toEqual(['https://ichef.bbci.co.uk/images/ic/640x360/p0promo.jpg', undefined, undefined]);
         });
 
         it('still returns a guide when a schedule day fails to load', async () => {

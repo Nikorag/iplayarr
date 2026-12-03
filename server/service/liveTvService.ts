@@ -16,6 +16,11 @@ const STREAM_TTL_SECONDS = 300;
 const GUIDE_TTL_SECONDS = 3600;
 /** The guide covers yesterday (iPlayer's schedule day runs 05:00-05:00), today and tomorrow */
 const GUIDE_DAY_OFFSETS = [-1, 0, 1];
+/**
+ * iPlayer's image URLs are templates with a {recipe} placeholder for the size. A guide holds hundreds of
+ * programmes, so a small 16:9 size is plenty for a thumbnail.
+ */
+const GUIDE_IMAGE_RECIPE = '640x360';
 
 interface Programme {
     start: string;
@@ -24,7 +29,16 @@ interface Programme {
     subtitle?: string;
     description?: string;
     category?: string;
+    image?: string;
 }
+
+/** The programme's 16:9 image (its own, or its series' or brand's), sized for the guide */
+const programmeImage = (images: any): string | undefined => {
+    const template = images?.standard ?? images?.promotional;
+    return typeof template === 'string' && template.includes('{recipe}')
+        ? template.replace('{recipe}', GUIDE_IMAGE_RECIPE)
+        : undefined;
+};
 
 const streamCache = new CacheService<string[]>('live_tv_streams', STREAM_TTL_SECONDS);
 const baseCache = new CacheService<string>('live_tv_bases', STREAM_TTL_SECONDS);
@@ -156,6 +170,7 @@ const liveTvService = {
                     subtitle: episode.subtitle,
                     description: episode.synopses?.medium ?? episode.synopses?.small,
                     category: episode.labels?.category,
+                    image: programmeImage(episode.images),
                 }));
         });
     },
@@ -177,6 +192,8 @@ const liveTvService = {
                     ...(programme.subtitle ? { 'sub-title': { $: { lang: 'en' }, _: programme.subtitle } } : {}),
                     ...(programme.description ? { desc: { $: { lang: 'en' }, _: programme.description } } : {}),
                     ...(programme.category ? { category: { $: { lang: 'en' }, _: programme.category } } : {}),
+                    // XMLTV's DTD puts <icon> after <category>
+                    ...(programme.image ? { icon: { $: { src: programme.image } } } : {}),
                 }))
             ),
         };

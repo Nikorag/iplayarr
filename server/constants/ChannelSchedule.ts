@@ -6,7 +6,6 @@ export interface ChannelDefinition {
 export const ChannelSchedule : ChannelDefinition[] = [
         { id: 'p00fzl6b', name: 'BBC Four' }, // bbcfour/programmes/schedules
         { id: 'p00fzl6g', name: 'BBC News' }, // bbcnews/programmes/schedules
-        { id: 'p00fzl6n', name: 'BBC One' }, // bbcone/programmes/schedules/hd
         { id: 'p00fzl73', name: 'BBC Parliament' }, // bbcparliament/programmes/schedules
         { id: 'p00fzl95', name: 'BBC Three' }, // bbcthree/programmes/schedules
         { id: 'p015pksy', name: 'BBC Two' }, // bbctwo/programmes/schedules/hd

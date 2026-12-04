@@ -488,6 +488,13 @@ describe('Utils', () => {
             expect(series).toBe(3);
         });
 
+        it('recognises Welsh Cyfres as a series marker', () => {
+            const [title, episode, series] = Utils.parseEpisodeDetailStrings('Stiwdio 24/7: Cyfres 2', '5', '0');
+            expect(title.trim()).toBe('Stiwdio 24/7');
+            expect(episode).toBe(5);
+            expect(series).toBe(2);
+        });
+
         it('falls back to default series number if no match', () => {
             const [title, episode, series] = Utils.parseEpisodeDetailStrings('Doctor Who', '4', '2');
             expect(title).toBe('Doctor Who');

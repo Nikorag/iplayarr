@@ -5,7 +5,6 @@ import fsp from 'fs/promises';
 import { getRequestProtocol, getRequestURL, H3Event } from 'h3';
 import Handlebars from 'handlebars';
 import { deromanize } from 'romans';
-import { pipeline } from 'stream';
 import { pipeline as pipelineAsync } from 'stream/promises';
 
 import { episodeRegex, getIplayerSeriesRegex, nativeSeriesRegex } from '../constants/iPlayarrConstants';
@@ -22,6 +21,21 @@ import { Synonym } from '../types/Synonym';
 import { getBasePath } from './basePath';
 
 const removeUnsafeCharsRegex = /[^a-zA-Z0-9\s\\/._-]/g;
+
+// Compiling a template is far more expensive than running it, and the same one or two are used for every result
+const compiledTemplates = new Map<string, HandlebarsTemplateDelegate>();
+
+function compileTemplate(template: string): HandlebarsTemplateDelegate {
+    let compiled = compiledTemplates.get(template);
+    if (!compiled) {
+        if (compiledTemplates.size >= 20) {
+            compiledTemplates.clear();
+        }
+        compiled = Handlebars.compile(template);
+        compiledTemplates.set(template, compiled);
+    }
+    return compiled;
+}
 
 export async function createNZBName(result: IPlayerSearchResult | IPlayerDetails, synonym?: Synonym) {
     const templateKey: IplayarrParameter =
@@ -43,7 +57,7 @@ export async function createNZBName(result: IPlayerSearchResult | IPlayerDetails
         }
     }
 
-    return Handlebars.compile(template)({
+    return compileTemplate(template)({
         title: title.replaceAll(removeUnsafeCharsRegex, ''),
         season,
         episode:
@@ -88,21 +102,35 @@ export function isLegacyMD5Hash(value: string): boolean {
     return MD5_HEX_REGEX.test(value);
 }
 
-export async function createNZBDownloadLink(
-    event: H3Event,
-    { pid, nzbName, type }: IPlayerSearchResult,
-    apiKey: string,
-    app?: string
-): Promise<string> {
-    let baseUrl: string = getBaseUrl(event);
+/** The address download links should point at: the one the app was told to reach iPlayarr on, else this request's. */
+export async function getNZBDownloadBaseUrl(event: H3Event, app?: string): Promise<string> {
     if (app) {
         const appObj = await appService.getApp(app);
         if (appObj) {
             const useSSL = typeof appObj.iplayarr.useSSL === 'boolean' ? appObj.iplayarr.useSSL : appObj.iplayarr.useSSL === 'true';
-            baseUrl = `${useSSL ? 'https' : 'http'}://${appObj.iplayarr.host}:${appObj.iplayarr.port}${getBasePath()}`;
+            return `${useSSL ? 'https' : 'http'}://${appObj.iplayarr.host}:${appObj.iplayarr.port}${getBasePath()}`;
         }
     }
+    return getBaseUrl(event);
+}
+
+export function buildNZBDownloadLink(
+    baseUrl: string,
+    { pid, nzbName, type }: IPlayerSearchResult,
+    apiKey: string,
+    app?: string
+): string {
     return `${baseUrl}/api?mode=nzb-download&pid=${pid}&nzbName=${nzbName}&type=${type}&apikey=${apiKey}${app ? `&app=${app}` : ''}`;
+}
+
+/** For a single link. When building many (a search response), resolve the base URL once and use buildNZBDownloadLink. */
+export async function createNZBDownloadLink(
+    event: H3Event,
+    result: IPlayerSearchResult,
+    apiKey: string,
+    app?: string
+): Promise<string> {
+    return buildNZBDownloadLink(await getNZBDownloadBaseUrl(event, app), result, apiKey, app);
 }
 
 export async function getQualityProfile(): Promise<QualityProfile> {
@@ -281,25 +309,6 @@ export async function copyWithFallbackAsync(src: string, dst: string): Promise<v
         await pipelineAsync(fs.createReadStream(src), fs.createWriteStream(dst));
     } catch (err) {
         await fsp.unlink(dst).catch(() => undefined);
-        throw err;
-    }
-}
-
-export function copyWithFallback(src: string, dst: string) {
-    try {
-        fs.copyFileSync(src, dst);
-        return;
-    } catch (err: any) {
-        if (err.code !== 'EPERM') throw err;
-    }
-
-    try {
-        pipeline(
-            fs.createReadStream(src),
-            fs.createWriteStream(dst)
-        );
-    } catch (err) {
-        fs.unlinkSync(dst);
         throw err;
     }
 }

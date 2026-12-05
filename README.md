@@ -49,7 +49,7 @@ What this means for you:
 
 iPlayarr no longer runs or needs Redis for your data. Settings, apps, synonyms, history, statistics and login sessions are stored in a **SQLite** file (`/config/iplayarr.db` in Docker), created automatically with no setup. Postgres is supported too by setting `DATABASE_URL`. Redis is now optional and only used for caching.
 
-Upgrading from a Redis-based version is automatic, your existing data is imported on first start. See [Database](#database) and [Migrating from Redis](#migrating-from-redis) for details.
+Upgrading from a Redis-based version imports your existing data on first start. If your old install used the Redis bundled in the container, start the `-redis` image once to do it. See [Database](#database), [Docker images](#docker-images) and [Migrating from Redis](#migrating-from-redis) for details.
 
 ## Why iPlayarr?
 
@@ -143,7 +143,20 @@ There's a few more optional settings too:
 | DATABASE_URL     | Use Postgres instead of SQLite, see [Database](#database)                                 |
 | REDIS_HOST       | Use Redis for caching instead of memory, see [Caching](#caching)                          |
 
-> **Upgrading from a Redis-based version?** Nothing to do, see [Migrating from Redis](#migrating-from-redis).
+> **Upgrading from a Redis-based version?** See [Migrating from Redis](#migrating-from-redis).
+
+### Docker images
+
+Two images are published for every release:
+
+| Image                                                     | What it is                                                                                                   |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `nikorag/iplayarr:latest`, `nikorag/iplayarr:<version>`             | **The default.** No Redis inside. Data is in SQLite (or Postgres) and the cache is held in memory.         |
+| `nikorag/iplayarr:latest-redis`, `nikorag/iplayarr:<version>-redis` | The same, plus a bundled Redis that is run inside the container as the cache, and that can import the `dump.rdb` of an install from before the database move. |
+
+Both behave identically apart from Redis and can be swapped freely: they use the same volumes, settings and database. Each carries an `io.iplayarr.variant` label (`standard` or `redis`). You can still point the default image at a Redis of your own with `REDIS_HOST`, see [Caching](#caching).
+
+In the `-redis` image the bundled Redis only ever holds cache (no persistence, capped at 256MB, reachable only from inside the container). It is not started if you set `REDIS_HOST`, or `BUNDLED_REDIS=false`; `BUNDLED_REDIS_MAXMEMORY` changes the cap.
 
 ### Usage
 
@@ -343,7 +356,8 @@ To use **Postgres** instead, set `DATABASE_URL`. The schema is created and upgra
 | Property     | Description                                                                                              |
 | ------------ | -------------------------------------------------------------------------------------------------------- |
 | DATABASE_URL | Postgres connection string, e.g. `postgres://user:password@host:5432/iplayarr`. If unset, SQLite is used |
-| DATABASE_SSL | Set to `true` to connect to Postgres over TLS                                                            |
+| DATABASE_SSL | `true` connects to Postgres over TLS without checking the server's certificate (works with self-signed). `verify` also checks the certificate |
+| DATABASE_SSL_CA | With `DATABASE_SSL=verify`, path to the CA certificate (PEM) to check against, if it isn't a publicly trusted one |
 | SQLITE_PATH  | Location of the SQLite file (default `/config/iplayarr.db` in Docker, `./config/iplayarr.db` otherwise)  |
 
 ```yml
@@ -377,15 +391,15 @@ If you would prefer a persistent or shared cache, you can optionally point iPlay
 - REDIS_PASSWORD (optional)
 - REDIS_SSL (optionally 'true')
 
-If `REDIS_HOST` isn't set, the in-memory cache is used.
+If `REDIS_HOST` isn't set, the in-memory cache is used (or, in the `-redis` [image](#docker-images), the Redis bundled in the container).
 
 ## Migrating from Redis
 
-Earlier versions of iPlayarr kept all their data in Redis (either the copy bundled in the container, or an external one via `REDIS_HOST`). Upgrading is automatic: on first start, iPlayarr imports your existing data and then carries on as normal.
+Earlier versions of iPlayarr kept all their data in Redis (either the copy bundled in the container, or an external one via `REDIS_HOST`). On first start, iPlayarr imports your existing data and then carries on as normal.
 
 What is migrated: settings, apps, synonyms, history, cached off-schedule series, search/grab statistics. Logged-in sessions aren't carried over, so you'll need to log in again. Search/schedule/metadata caches and the live log buffer aren't migrated, they simply rebuild.
 
-- **Bundled Redis (the default):** keep your `/config` volume mounted as before. iPlayarr reads the old `dump.rdb` from it, using a temporary, throwaway Redis process on a _copy_ of the file. Your `dump.rdb` is never modified and is left in place as a backup, once you're happy you can delete it.
+- **Bundled Redis (the old default):** reading the old `dump.rdb` needs Redis, which only the `-redis` [image](#docker-images) contains. Keep your `/config` volume mounted as before and start `nikorag/iplayarr:latest-redis` once. It reads the `dump.rdb` using a temporary, throwaway Redis process on a _copy_ of the file, so your `dump.rdb` is never modified and is left in place as a backup (once you're happy you can delete it). After that first start you can stay on the `-redis` image or switch to the default `nikorag/iplayarr:latest`: the import is recorded in the database and is not needed again. If you start the default image while an un-imported `dump.rdb` is present, iPlayarr stops with a message telling you to do this, and changes nothing.
 - **External Redis (`REDIS_HOST` set):** leave the `REDIS_*` variables as they are. Your data is imported once from that instance, which is then (if you keep `REDIS_HOST`) used purely as the cache. If you don't want a Redis cache, remove the variables after the first successful start.
 
 The migration only runs once (it's recorded in the database) and never overwrites anything that already exists in the new database. If it can't read your old data, iPlayarr stops with an error rather than starting empty, and nothing is changed. Fix the problem and restart, or set `SKIP_REDIS_MIGRATION=true` to deliberately start from scratch.

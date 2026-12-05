@@ -7,6 +7,11 @@ import { Synonym } from '../../server/types/Synonym';
 const mockStorageData: Record<string, any> = {};
 jest.mock('../../server/types/QueuedStorage', () => {
     const mockStorageInstance = {
+        update: jest.fn(async function (this: any, key: string, change: (current: any) => any) {
+            const next = await change(await this.getItem(key));
+            await this.setItem(key, next);
+            return next;
+        }),
         getItem: jest.fn((key: string) => {
             return Promise.resolve(mockStorageData[key]);
         }),
@@ -35,6 +40,7 @@ jest.mock('uuid', () => ({
 beforeEach(() => {
     jest.clearAllMocks();
     Object.keys(mockStorageData).forEach((k) => delete mockStorageData[k]);
+    synonymService.invalidateCache();
 });
 
 describe('synonymService', () => {

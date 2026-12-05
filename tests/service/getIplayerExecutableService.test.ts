@@ -1,7 +1,6 @@
 import configService from '../../server/service/configService';
 import { GetIplayerExecutableService } from '../../server/service/getIplayerExecutableService';
 import SkyhookService from '../../server/service/skyhook/SkyhookService';
-import socketService from '../../server/service/socketService';
 import synonymService from '../../server/service/synonymService';
 import { IplayarrParameter } from '../../server/types/IplayarrParameters';
 import { IPlayerSearchResult, VideoType } from '../../server/types/IPlayerSearchResult';
@@ -52,7 +51,8 @@ describe('GetIplayerExecutableService', () => {
             expect(result.args).toContain('--encoding-console-out');
             expect(result.args).toContain('UTF-8');
             expect(result.args).toContain('--profile-dir');
-            expect(result.args).toContain('"/mock/cache"');
+            // Passed as it is: commands run without a shell, so quotes would become part of the path
+            expect(result.args).toContain('/mock/cache');
             mockArgs.forEach((arg) => {
                 expect(result.args).toContain(arg);
             });
@@ -135,10 +135,10 @@ describe('GetIplayerExecutableService', () => {
             const result = await service.getSearchParameters(mockTerm, mockSynonym);
 
             expect(result.exec).toBe(mockExec);
-            expect(result.args).toContain(`"${mockTerm}"`);
+            expect(result.args).toContain(mockTerm);
             expect(result.args).toContain('--exclude');
             mockSynonym.exemptions.split(',').forEach((exemption: string) => {
-                expect(result.args).toContain(`"${exemption}"`);
+                expect(result.args).toContain(exemption);
             });
         });
 
@@ -160,41 +160,6 @@ describe('GetIplayerExecutableService', () => {
 
             expect(result.args).toContain('--available-since');
             expect(result.args).toContain(mockRssHours);
-        });
-    });
-
-    describe('logProgress', () => {
-        it('should log progress and emit log event', () => {
-            const mockPid = '12345';
-            const mockData = 'mock progress data';
-            const emitSpy = jest.spyOn(socketService, 'emit');
-
-            service.logProgress(mockPid, mockData);
-
-            expect(emitSpy).toHaveBeenCalledWith('log', expect.objectContaining({ id: mockPid, message: mockData }));
-        });
-    });
-
-    describe('parseProgress', () => {
-        it('should return download details if progress regex matches', () => {
-            const mockPid = '12345';
-            const mockData = '50% of ~24.5 MB @ 30.8 MB/s ETA: 15:20:54  [audio+video]';
-
-            const result = service.parseProgress(mockPid, mockData);
-
-            expect(result).toHaveProperty('progress', 50);
-            expect(result).toHaveProperty('size', 24.5);
-            expect(result).toHaveProperty('speed', 30.8);
-            expect(result).toHaveProperty('eta', '15:20:54');
-        });
-
-        it('should return undefined if no progress line matches', () => {
-            const mockPid = '12345';
-            const mockData = 'no progress data';
-
-            const result = service.parseProgress(mockPid, mockData);
-
-            expect(result).toBeUndefined();
         });
     });
 

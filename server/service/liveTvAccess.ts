@@ -1,15 +1,10 @@
-import { timingSafeEqual } from 'crypto';
 import { createError, getRouterParam, H3Event } from 'h3';
 
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { ApiError } from '../types/responses/ApiResponse';
+import { safeEqual } from '../utils/security';
 import configService from './configService';
 import liveTvService from './liveTvService';
-
-const matches = (a: string, b: string): boolean => {
-    const [bufferA, bufferB] = [Buffer.from(a), Buffer.from(b)];
-    return bufferA.length === bufferB.length && timingSafeEqual(bufferA, bufferB);
-};
 
 /**
  * Live TV URLs carry the API key as a path segment (/tv/<key>/...), rather than a query parameter, as the
@@ -23,7 +18,7 @@ export async function assertLiveTvAccess(event: H3Event): Promise<void> {
         getRouterParam(event, 'key') ?? '',
         await configService.getParameter(IplayarrParameter.API_KEY),
     ];
-    if (!apiKey || !matches(key, apiKey)) {
+    if (!apiKey || !safeEqual(key, apiKey)) {
         throw createError({ statusCode: 401, statusMessage: ApiError.NOT_AUTHORISED });
     }
 }

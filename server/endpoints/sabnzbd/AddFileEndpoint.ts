@@ -5,12 +5,11 @@ import nzbFacade from '../../facade/nzbFacade';
 import appService from '../../service/appService';
 import loggingService from '../../service/loggingService';
 import queueService from '../../service/queueService';
+import { App } from '../../types/App';
 import { AppType } from '../../types/AppType';
 import { VideoType } from '../../types/IPlayerSearchResult';
-import { NZBMetaEntry } from '../../types/responses/newznab/NZBFileResponse';
 import { UploadedFile } from '../../types/UploadedFile';
-
-const parser = new Parser();
+import { isValidPid } from '../../utils/security';
 
 interface NZBDetails {
     pid: string;
@@ -19,10 +18,13 @@ interface NZBDetails {
     appId?: string;
 }
 
-interface DetailsRejection {
-    err: any;
-    nzbName: string;
-}
+/** What an uploaded NZB turned out to be: one of ours, a real usenet NZB (with its name, if it has one), or unreadable. */
+type ParsedNZB = { kind: 'iplayarr'; details: NZBDetails } | { kind: 'foreign'; nzbName?: string } | { kind: 'invalid' };
+
+const fail = (event: H3Event, status: number, error: string) => {
+    setResponseStatus(event, status);
+    return { status: false, error };
+};
 
 async function getUploadedFiles(event: H3Event): Promise<UploadedFile[]> {
     const parts = (await readMultipartFormData(event)) ?? [];
@@ -38,26 +40,49 @@ async function getUploadedFiles(event: H3Event): Promise<UploadedFile[]> {
 
 export default async (event: H3Event) => {
     const files = await getUploadedFiles(event);
-    try {
-        const pids: string[] = [];
-        for (const file of files) {
-            const xmlString = file.buffer.toString('utf-8');
-            const { pid, nzbName, type, appId } = await getDetails(xmlString);
+    if (files.length === 0) {
+        return fail(event, 400, 'No NZB file was uploaded');
+    }
+
+    const parsed = await Promise.all(files.map((file) => parseNZB(file.buffer.toString('utf-8'))));
+
+    // Sonarr/Radarr send every usenet grab to whichever download client they picked, so an NZB that isn't one of
+    // iPlayarr's is passed on, whole, to a real NZB client if one has been set up.
+    const foreign = parsed.find((nzb) => nzb.kind !== 'iplayarr');
+    if (foreign) {
+        return forward(event, files, foreign.kind === 'foreign' ? foreign.nzbName : undefined);
+    }
+
+    const pids: string[] = [];
+    for (const nzb of parsed) {
+        if (nzb.kind === 'iplayarr') {
+            const { pid, nzbName, type, appId } = nzb.details;
             queueService.addToQueue(pid, nzbName, type, appId);
             pids.push(pid);
         }
+    }
 
-        return {
-            status: true,
-            nzo_ids: pids,
-        };
-    } catch (err: any) {
-        const rejection = err as DetailsRejection;
-        let allApps = await appService.getAllApps();
-        allApps = allApps
-            .filter(({ type }) => type == AppType.NZBGET || type == AppType.SABNZBD)
-            .sort((a, b) => (a.priority as number) - (b.priority as number));
-        for (const nzbApp of allApps) {
+    return {
+        status: true,
+        nzo_ids: pids,
+    };
+};
+
+async function forward(event: H3Event, files: UploadedFile[], nzbName?: string) {
+    const nzbApps: App[] = (await appService.getAllApps())
+        .filter(({ type }) => type == AppType.NZBGET || type == AppType.SABNZBD)
+        .sort((a, b) => (a.priority as number) - (b.priority as number));
+
+    if (nzbApps.length === 0) {
+        const message =
+            `Received an NZB that was not created by iPlayarr${nzbName ? ` (${nzbName})` : ''} and there is no NZB client to pass it to. ` +
+            'Add your SABnzbd/NZBGet as an app in iPlayarr, or stop Sonarr/Radarr using the iPlayarr download client for other indexers (for example with a tag).';
+        loggingService.error(message);
+        return fail(event, 500, message);
+    }
+
+    for (const nzbApp of nzbApps) {
+        try {
             const validApp = await nzbFacade.testConnection(
                 nzbApp.type.toString(),
                 nzbApp.url,
@@ -65,48 +90,57 @@ export default async (event: H3Event) => {
                 nzbApp.username,
                 nzbApp.password
             );
-            if (validApp) {
-                try {
-                    const response = await nzbFacade.addFile(nzbApp, files, rejection.nzbName);
-                    setResponseStatus(event, response.status);
-                    return response.data;
-                } catch (nzbErr) {
-                    loggingService.error(nzbErr);
-                }
+            if (validApp !== true) {
+                loggingService.error(`Could not reach ${nzbApp.name} to forward an NZB: ${validApp || 'connection test failed'}`);
+                continue;
             }
+            const response = await nzbFacade.addFile(nzbApp, files, nzbName);
+            setResponseStatus(event, response.status);
+            return response.data;
+        } catch (nzbErr: any) {
+            loggingService.error(`Forwarding an NZB to ${nzbApp.name} failed: ${nzbErr?.message ?? nzbErr}`);
         }
-        setResponseStatus(event, 500);
-        return {
-            status: false,
-            error: rejection.err?.message || 'Unable to add NZB, Unknown Error',
-        };
     }
+    return fail(
+        event,
+        502,
+        `Received an NZB that was not created by iPlayarr${nzbName ? ` (${nzbName})` : ''} but none of the configured NZB clients accepted it`
+    );
+}
+
+const metaValue = (meta: any[] | undefined, type: string, textNode: boolean = false): string | undefined => {
+    const entry = meta?.find((item: any) => item?.$?.type === type);
+    return textNode ? entry?._ : entry?.$?._;
 };
 
-async function getDetails(xml: string): Promise<NZBDetails> {
-    return new Promise((resolve, reject) => {
-        parser.parseString(xml, (err, result) => {
-            if (err) {
-                return reject({ err } as DetailsRejection);
-            } else if (!result?.nzb?.head?.[0]?.title?.[0]) {
-                const title: NZBMetaEntry = result.nzb.head[0].meta.find(({ $ }: any) => $.type === 'name');
-                const nzbName: string | undefined = title ? title?._ : undefined;
-                return reject({
-                    isError: true,
-                    err: new Error('Invalid iPlayarr NZB File'),
-                    nzbName,
-                } as DetailsRejection);
-            }
-            const nzbName: NZBMetaEntry = result.nzb.head[0].meta.find(({ $ }: any) => $.type === 'nzbName');
-            const type: NZBMetaEntry = result.nzb.head[0].meta.find(({ $ }: any) => $.type === 'type');
-            const app: NZBMetaEntry = result.nzb.head[0].meta.find(({ $ }: any) => $.type === 'app');
-            const details: NZBDetails = {
-                pid: result.nzb.head[0].title[0],
-                nzbName: nzbName?.$?._,
-                type: type?.$?._ as VideoType,
-                appId: app ? app?.$?._ : undefined,
-            };
-            resolve(details);
-        });
-    });
+async function parseNZB(xml: string): Promise<ParsedNZB> {
+    let result: any;
+    try {
+        // A parser per file: a shared one keeps state between documents
+        result = await new Parser().parseStringPromise(xml);
+    } catch {
+        return { kind: 'invalid' };
+    }
+    const head = result?.nzb?.head?.[0];
+    if (!result?.nzb) {
+        return { kind: 'invalid' };
+    }
+    const meta: any[] | undefined = Array.isArray(head?.meta) ? head.meta : undefined;
+    const pid: unknown = head?.title?.[0];
+    const nzbName = metaValue(meta, 'nzbName');
+
+    // iPlayarr's own NZBs carry the programme id as the title; real ones have no title in their head at all
+    if (typeof pid !== 'string' || !nzbName || !isValidPid(pid)) {
+        return { kind: 'foreign', nzbName: metaValue(meta, 'name', true) };
+    }
+
+    return {
+        kind: 'iplayarr',
+        details: {
+            pid,
+            nzbName,
+            type: (metaValue(meta, 'type') as VideoType) ?? VideoType.TV,
+            appId: metaValue(meta, 'app'),
+        },
+    };
 }

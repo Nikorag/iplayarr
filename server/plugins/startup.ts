@@ -6,12 +6,27 @@ import configService from '../service/configService';
 import loggingService from '../service/loggingService';
 import StatisticsService from '../service/stats/StatisticsService';
 import taskService from '../service/taskService';
+import { IplayarrParameter } from '../types/IplayarrParameters';
+
+// A fresh install can be logged in to with admin/admin until the password is changed, so keep saying so
+const warnAboutDefaultPassword = async () => {
+    const [authType, password] = await configService.getParameters(
+        IplayarrParameter.AUTH_TYPE,
+        IplayarrParameter.AUTH_PASSWORD
+    );
+    if (authType == 'form' && password === configService.defaultConfigMap.AUTH_PASSWORD) {
+        loggingService.error(
+            'iPlayarr is still using the default login (admin/admin). Change the password in Settings before exposing it to a network you do not trust.'
+        );
+    }
+};
 
 const start = async () => {
     // Open the database (applying schema migrations) and import any legacy Redis data before serving requests
     await migrateFromRedisIfNeeded((...args) => loggingService.log(...args));
 
     await configService.ensureApiKey();
+    await warnAboutDefaultPassword();
 
     sessionService.startPurging();
     StatisticsService.setUptime();

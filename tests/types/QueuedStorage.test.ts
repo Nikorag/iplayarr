@@ -51,4 +51,39 @@ describe('QueuedStorage', () => {
         storage.setItem('k', 'last');
         expect(await storage.getItem('k')).toBe('last');
     });
+
+    describe('update', () => {
+        it('starts from undefined for a missing key and returns what was stored', async () => {
+            const result = await storage.update<number[]>('list', (current) => [...(current ?? []), 1]);
+
+            expect(result).toEqual([1]);
+            expect(await storage.getItem('list')).toEqual([1]);
+        });
+
+        it('does not lose changes when many updates are issued at once', async () => {
+            // A read followed by a separate write would have every one of these start from the same empty list
+            await Promise.all(
+                Array.from({ length: 25 }, (_, i) =>
+                    storage.update<number[]>('history', async (current) => {
+                        await new Promise((resolve) => setTimeout(resolve, 1));
+                        return [...(current ?? []), i];
+                    })
+                )
+            );
+
+            expect(await storage.getItem('history')).toEqual(Array.from({ length: 25 }, (_, i) => i));
+        });
+
+        it('leaves the stored value alone if the change throws, and carries on working', async () => {
+            await storage.setItem('k', 1);
+            await expect(
+                storage.update('k', () => {
+                    throw new Error('nope');
+                })
+            ).rejects.toThrow('nope');
+
+            expect(await storage.getItem('k')).toBe(1);
+            expect(await storage.update<number>('k', (current) => (current ?? 0) + 1)).toBe(2);
+        });
+    });
 });

@@ -1,20 +1,22 @@
-import { listFormat, progressRegex } from '../constants/iPlayarrConstants';
-import { DownloadDetails } from '../types/DownloadDetails';
+import { listFormat } from '../constants/iPlayarrConstants';
 import { SpawnExecutable } from '../types/GetIplayer/SpawnExecutable';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { IPlayerSearchResult } from '../types/IPlayerSearchResult';
-import { LogLine, LogLineLevel } from '../types/LogLine';
 import { IPlayerProgramMetadata } from '../types/responses/IPlayerMetadataResponse';
 import { Synonym } from '../types/Synonym';
+import { stripLeadingDashes } from '../utils/security';
 import { calculateSeasonAndEpisode, createNZBName, parseEpisodeDetailStrings } from '../utils/Utils';
 import configService from './configService';
-import socketService from './socketService';
 import synonymService from './synonymService';
 
 export class GetIplayerExecutableService {
     async getIPlayerExec(): Promise<SpawnExecutable> {
         const fullExec: string = (await configService.getParameter(IplayarrParameter.GET_IPLAYER_EXEC)) as string;
-        const args: RegExpMatchArray = fullExec?.match(/(?:[^\s"]+|"[^"]*")+/g) ?? ['get_iplayer'];
+        // Commands are run without a shell, so split the configured command ourselves: quotes group words
+        // (for paths with spaces) and are then dropped, as a shell would have done.
+        const args: string[] = (fullExec?.match(/(?:[^\s"]+|"[^"]*")+/g) ?? ['get_iplayer']).map((arg) =>
+            arg.replaceAll('"', '')
+        );
 
         const exec: string = args.shift() as string;
 
@@ -24,7 +26,7 @@ export class GetIplayerExecutableService {
         const cacheLocation = process.env.CACHE_LOCATION;
         if (cacheLocation) {
             args.push('--profile-dir');
-            args.push(`"${cacheLocation}"`);
+            args.push(cacheLocation);
         }
 
         return {
@@ -43,7 +45,9 @@ export class GetIplayerExecutableService {
         const additionalParamsString: string = (await configService.getParameter(
             IplayarrParameter.ADDITIONAL_IPLAYER_DOWNLOAD_PARAMS
         )) as string;
-        const additionalParams: string[] = additionalParamsString ? additionalParamsString.split(' ') : [];
+        const additionalParams: string[] = additionalParamsString
+            ? additionalParamsString.split(' ').filter(Boolean)
+            : [];
 
         const allArgs: string[] = [
             ...args,
@@ -70,53 +74,21 @@ export class GetIplayerExecutableService {
             const exemptions = synonym.exemptions.split(',');
             for (const exemption of exemptions) {
                 exemptionArgs.push('--exclude');
-                exemptionArgs.push(`"${exemption}"`);
+                exemptionArgs.push(exemption.trim());
             }
         }
         if (term == '*') {
             const rssHours: string = (await configService.getParameter(IplayarrParameter.RSS_FEED_HOURS)) as string;
-            (args as RegExpMatchArray).push('--available-since');
-            (args as RegExpMatchArray).push(rssHours);
+            args.push('--available-since');
+            args.push(rssHours);
         }
-        const allArgs = [...args, '--listformat', `"${listFormat}"`, ...exemptionArgs, `"${term}"`];
+        // The term is a positional argument: it must never be read as an option
+        const allArgs = [...args, '--listformat', listFormat, ...exemptionArgs, stripLeadingDashes(term) || '*'];
 
         return {
             exec,
             args: allArgs,
         };
-    }
-
-    logProgress(pid: string, data: any) {
-        console.log(data.toString());
-        const logLine: LogLine = { level: LogLineLevel.INFO, id: pid, message: data.toString(), timestamp: new Date() };
-        socketService.emit('log', logLine);
-    }
-
-    parseProgress(pid: string, data: any): DownloadDetails | undefined {
-        const lines: string[] = data.toString().split('\n');
-        const progressLines: string[] = lines.filter((l) => progressRegex.exec(l));
-        if (progressLines.length > 0) {
-            const progressLine: string = progressLines.pop() as string;
-            const match = progressRegex.exec(progressLine);
-            if (match) {
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                const [_, progress, size, speed, eta] = match;
-                const percentFactor = (100 - parseFloat(progress)) / 100;
-
-                const sizeLeft = size ? parseFloat(size) * percentFactor : undefined;
-                const deltaDetails: Partial<DownloadDetails> = {
-                    uuid: pid,
-                    progress: parseFloat(progress),
-                    size: parseFloat(size),
-                    speed: parseFloat(speed),
-                    eta,
-                    sizeLeft,
-                };
-
-                return deltaDetails;
-            }
-        }
-        return;
     }
 
     async parseResults(term: string, data: any, sizeFactor: number): Promise<IPlayerSearchResult[]> {

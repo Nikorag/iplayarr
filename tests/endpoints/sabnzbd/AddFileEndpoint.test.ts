@@ -26,7 +26,12 @@ const iplayarrNzb = `<?xml version="1.0" encoding="UTF-8"?>
 const realNzb = `<?xml version="1.0" encoding="UTF-8"?>
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><head><meta type="name">Some.Usenet.Release</meta></head></nzb>`;
 
+const headlessNzb = `<?xml version="1.0" encoding="UTF-8"?>
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="a" date="1" subject="x"><groups><group>alt.binaries.x</group></groups></file></nzb>`;
+
 describe('AddFileEndpoint', () => {
+    beforeEach(() => jest.clearAllMocks());
+
     it('queues an iPlayarr NZB uploaded as multipart form data', async () => {
         const res = await request(app).post('/').attach('name', Buffer.from(iplayarrNzb), 'Test.Show.nzb');
 
@@ -64,6 +69,66 @@ describe('AddFileEndpoint', () => {
         const res = await request(app).post('/').attach('name', Buffer.from(realNzb), 'Real.Release.nzb');
 
         expect(res.status).toBe(500);
-        expect(res.body).toEqual({ status: false, error: 'Invalid iPlayarr NZB File' });
+        expect(res.body.status).toBe(false);
+        expect(res.body.error).toContain('was not created by iPlayarr (Some.Usenet.Release)');
+        expect(res.body.error).toContain('no NZB client to pass it to');
+    });
+
+    it('forwards a real NZB that has no head section rather than crashing on it', async () => {
+        (appService.getAllApps as jest.Mock).mockResolvedValue([
+            { type: AppType.SABNZBD, priority: 1, url: 'http://a', name: 'a' },
+        ]);
+        (nzbFacade.testConnection as jest.Mock).mockResolvedValue(true);
+        (nzbFacade.addFile as jest.Mock).mockResolvedValue({ status: 200, data: { status: true } });
+
+        const res = await request(app).post('/').attach('name', Buffer.from(headlessNzb), 'Headless.nzb');
+
+        expect(res.status).toBe(200);
+        expect(nzbFacade.addFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips an NZB app whose connection test reports an error and tries the next', async () => {
+        (appService.getAllApps as jest.Mock).mockResolvedValue([
+            { type: AppType.SABNZBD, priority: 1, url: 'http://down', name: 'down' },
+            { type: AppType.SABNZBD, priority: 2, url: 'http://up', name: 'up' },
+        ]);
+        // A failed test resolves with the error message, which must not be mistaken for success
+        (nzbFacade.testConnection as jest.Mock).mockResolvedValueOnce('connect ECONNREFUSED').mockResolvedValueOnce(true);
+        (nzbFacade.addFile as jest.Mock).mockResolvedValue({ status: 200, data: { status: true } });
+
+        const res = await request(app).post('/').attach('name', Buffer.from(realNzb), 'Real.Release.nzb');
+
+        expect(res.status).toBe(200);
+        expect((nzbFacade.addFile as jest.Mock).mock.calls[0][0].url).toBe('http://up');
+    });
+
+    it('returns a 502 when no configured NZB client accepts a real NZB', async () => {
+        (appService.getAllApps as jest.Mock).mockResolvedValue([
+            { type: AppType.SABNZBD, priority: 1, url: 'http://down', name: 'down' },
+        ]);
+        (nzbFacade.testConnection as jest.Mock).mockResolvedValue(false);
+
+        const res = await request(app).post('/').attach('name', Buffer.from(realNzb), 'Real.Release.nzb');
+
+        expect(res.status).toBe(502);
+        expect(nzbFacade.addFile).not.toHaveBeenCalled();
+    });
+
+    it('rejects an upload with no file in it', async () => {
+        const res = await request(app).post('/').field('something', 'else');
+
+        expect(res.status).toBe(400);
+        expect(res.body.status).toBe(false);
+        expect(queueService.addToQueue).not.toHaveBeenCalled();
+    });
+
+    it('does not queue an NZB whose title is not a programme id', async () => {
+        (appService.getAllApps as jest.Mock).mockResolvedValue([]);
+        const traversal = iplayarrNzb.replace('m001abcd', '../../etc');
+
+        const res = await request(app).post('/').attach('name', Buffer.from(traversal), 'Bad.nzb');
+
+        expect(res.status).toBe(500);
+        expect(queueService.addToQueue).not.toHaveBeenCalled();
     });
 });

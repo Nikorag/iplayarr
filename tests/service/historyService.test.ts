@@ -4,7 +4,12 @@ const mockSetItem = jest.fn();
 jest.mock('../../server/types/QueuedStorage', () => {
     return {
         QueuedStorage: jest.fn().mockImplementation(() => ({
-            getItem: mockGetItem,
+            update: jest.fn(async function (this: any, key: string, change: (current: any) => any) {
+            const next = await change(await this.getItem(key));
+            await this.setItem(key, next);
+            return next;
+        }),
+        getItem: mockGetItem,
             setItem: mockSetItem,
         })),
     };
@@ -15,7 +20,7 @@ jest.mock('../../server/service/socketService', () => ({
     default: { emit: jest.fn() },
 }));
 
-import historyService from '../../server/service/historyService';
+import historyService, { MAX_ARCHIVED_ENTRIES } from '../../server/service/historyService';
 import socketService from '../../server/service/socketService';
 import { VideoType } from '../../server/types/IPlayerSearchResult';
 import { QueueEntry } from '../../server/types/QueueEntry';
@@ -104,5 +109,22 @@ describe('historyService', () => {
         ]);
         await historyService.removeHistory('123');
         expect(mockSetItem).toHaveBeenCalledWith('history', [expect.objectContaining({ pid: '456' })]);
+    });
+
+    it('caps archived entries, dropping the oldest, but never drops downloads Sonarr/Radarr still need', async () => {
+        const archived = Array.from({ length: MAX_ARCHIVED_ENTRIES }, (_, i) => ({
+            ...sampleEntry,
+            pid: `old${i}`,
+            status: QueueEntryStatus.CANCELLED,
+        }));
+        const complete = { ...sampleEntry, pid: 'done', status: QueueEntryStatus.COMPLETE };
+        mockGetItem.mockResolvedValue([complete, ...archived]);
+
+        await historyService.addArchive({ ...sampleEntry, pid: 'newest' });
+
+        const stored = mockSetItem.mock.calls.at(-1)[1];
+        expect(stored).toHaveLength(MAX_ARCHIVED_ENTRIES + 1);
+        expect(stored.map(({ pid }: any) => pid)).toEqual(expect.arrayContaining(['done', 'newest', 'old1']));
+        expect(stored.map(({ pid }: any) => pid)).not.toContain('old0');
     });
 });

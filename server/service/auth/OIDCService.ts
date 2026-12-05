@@ -1,30 +1,40 @@
 import { getRequestURL, H3Event } from 'h3';
-import * as client from 'openid-client'
+import * as client from 'openid-client';
 
 import { IplayarrParameter } from '../../types/IplayarrParameters';
 import { withBasePath } from '../../utils/basePath';
 import configService from '../configService';
+import loggingService from '../loggingService';
 import sessionService from './sessionService';
 
+export interface OidcProvider {
+    configUrl: string;
+    clientId: string;
+    clientSecret: string;
+}
+
 class OIDCService {
-    async oidcConnection(event: H3Event, configUrl: string, clientId: string, clientSecret: string, callback_host: string, mode: string = 'login'): Promise<string> {
-        const config: client.Configuration = await client.discovery(
-            new URL(configUrl),
-            clientId,
-            clientSecret,
-        )
+    /**
+     * Starts an authorisation code flow and returns the provider URL to send the browser to. In 'test' mode the
+     * provider details being tried out are remembered in the session for the callback; they are never put in the URL.
+     */
+    async oidcConnection(
+        event: H3Event,
+        configUrl: string,
+        clientId: string,
+        clientSecret: string,
+        callback_host: string,
+        mode: 'login' | 'test' = 'login'
+    ): Promise<string> {
+        const config: client.Configuration = await client.discovery(new URL(configUrl), clientId, clientSecret);
 
         const session = await sessionService.get(event);
-        const codeVerifier = client.randomPKCECodeVerifier()
-        session.data.codeVerifier = codeVerifier
-        const code_challenge = await client.calculatePKCECodeChallenge(codeVerifier)
-        const statePayload = {
-            mode,
-            details: { configUrl, clientId, clientSecret, callback_host },
-            nonce: client.randomState()
-        };
-        const state = Buffer.from(JSON.stringify(statePayload)).toString('base64url');
-        session.data.state = state
+        const codeVerifier = client.randomPKCECodeVerifier();
+        session.data.codeVerifier = codeVerifier;
+        const code_challenge = await client.calculatePKCECodeChallenge(codeVerifier);
+        const state = client.randomState();
+        session.data.state = state;
+        session.data.oidcTest = mode === 'test' ? { configUrl, clientId, clientSecret } : undefined;
         await sessionService.save(event);
 
         const parameters: Record<string, string> = {
@@ -32,8 +42,8 @@ class OIDCService {
             scope: 'openid profile email',
             code_challenge,
             code_challenge_method: 'S256',
-            state
-        }
+            state,
+        };
 
         return client.buildAuthorizationUrl(config, parameters).toString();
     }
@@ -49,84 +59,55 @@ class OIDCService {
         return await this.oidcConnection(event, configUrl, clientId, clientSecret, callbackHost);
     }
 
+    /** Completes the flow against the given provider and returns the user's email, if the provider vouches for it. */
     async getUserEmail(event: H3Event, configUrl: string, clientId: string, clientSecret: string): Promise<string | undefined> {
         try {
-            const config: client.Configuration = await client.discovery(
-                new URL(configUrl),
-                clientId,
-                clientSecret,
-            )
+            const config: client.Configuration = await client.discovery(new URL(configUrl), clientId, clientSecret);
 
-            const fullUrl = getRequestURL(event).toString();
             const { data: sessionData } = await sessionService.get(event);
+            if (!sessionData.codeVerifier || !sessionData.state) {
+                return;
+            }
             const tokens: client.TokenEndpointResponse = await client.authorizationCodeGrant(
                 config,
-                new URL(fullUrl),
+                new URL(getRequestURL(event).toString()),
                 {
                     pkceCodeVerifier: sessionData.codeVerifier,
-                    expectedState: sessionData.state
-                },
-            )
-
-            const serverMetadata = config.serverMetadata();
+                    expectedState: sessionData.state,
+                }
+            );
 
             const protectedResourceResponse: Response = await client.fetchProtectedResource(
                 config,
                 tokens.access_token,
-                new URL(serverMetadata.userinfo_endpoint!),
-                'GET',
-            )
+                new URL(config.serverMetadata().userinfo_endpoint!),
+                'GET'
+            );
 
-            const { email } = await protectedResourceResponse.json();
-
-            return email;
+            const { email, email_verified } = await protectedResourceResponse.json();
+            // Providers that report verification must have verified it: an unverified address proves nothing
+            if (email_verified === false || email_verified === 'false') {
+                loggingService.error(`OIDC login rejected: the provider reports ${email} as unverified`);
+                return;
+            }
+            return typeof email === 'string' ? email : undefined;
         } catch (e: any) {
-            console.error('OIDC validation error:', e);
+            loggingService.error(`OIDC validation error: ${e?.message ?? e}`);
             return;
         }
     }
 
+    /** Completes a login against the configured provider. */
     async validateUser(event: H3Event): Promise<string | undefined> {
-        try {
-            const [configUrl, clientId, clientSecret] = (await configService.getParameters(
-                IplayarrParameter.OIDC_CONFIG_URL,
-                IplayarrParameter.OIDC_CLIENT_ID,
-                IplayarrParameter.OIDC_CLIENT_SECRET
-            )) as string[];
-
-            const config: client.Configuration = await client.discovery(
-                new URL(configUrl),
-                clientId,
-                clientSecret,
-            )
-
-            const fullUrl = getRequestURL(event).toString();
-            const { data: sessionData } = await sessionService.get(event);
-            const tokens: client.TokenEndpointResponse = await client.authorizationCodeGrant(
-                config,
-                new URL(fullUrl),
-                {
-                    pkceCodeVerifier: sessionData.codeVerifier,
-                    expectedState: sessionData.state
-                },
-            )
-
-            const serverMetadata = config.serverMetadata();
-
-            const protectedResourceResponse: Response = await client.fetchProtectedResource(
-                config,
-                tokens.access_token,
-                new URL(serverMetadata.userinfo_endpoint!),
-                'GET',
-            )
-
-            const { email } = await protectedResourceResponse.json();
-
-            return email;
-        } catch (e: any) {
-            console.error('OIDC validation error:', e);
+        const [configUrl, clientId, clientSecret] = (await configService.getParameters(
+            IplayarrParameter.OIDC_CONFIG_URL,
+            IplayarrParameter.OIDC_CLIENT_ID,
+            IplayarrParameter.OIDC_CLIENT_SECRET
+        )) as string[];
+        if (!configUrl || !clientId) {
             return;
         }
+        return this.getUserEmail(event, configUrl, clientId, clientSecret);
     }
 }
 

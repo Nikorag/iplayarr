@@ -7,6 +7,7 @@ import logout from '../../server/routes/auth/logout.get';
 import me from '../../server/routes/auth/me.get';
 import method from '../../server/routes/auth/method.get';
 import resetPassword from '../../server/routes/auth/resetPassword.post';
+import loginRateLimiter, { MAX_FAILED_ATTEMPTS } from '../../server/service/auth/loginRateLimiter';
 import configService from '../../server/service/configService';
 import { IplayarrParameter } from '../../server/types/IplayarrParameters';
 import { ApiError } from '../../server/types/responses/ApiResponse';
@@ -28,6 +29,7 @@ describe('AuthRoute', () => {
 
     beforeEach(() => {
         jest.restoreAllMocks();
+        loginRateLimiter.reset();
         driver = new SqliteDriver(':memory:', 'drizzle/sqlite');
 
         app = nodeApp([
@@ -145,6 +147,78 @@ describe('AuthRoute', () => {
 
             expect(res.status).toBe(401);
             expect(res.body).toEqual({ error: ApiError.INVALID_CREDENTIALS });
+        });
+    });
+
+    describe('POST /login protections', () => {
+        const withCredentials = () => {
+            // The right password is 'password'
+            jest.spyOn(Utils, 'comparePassword').mockImplementation(async (plaintext) => plaintext === 'password');
+            (configService.getParameter as jest.Mock).mockImplementation(async (key: IplayarrParameter) =>
+                key == IplayarrParameter.AUTH_USERNAME ? 'admin' : key == IplayarrParameter.AUTH_PASSWORD ? BCRYPT_HASH_PASSWORD : undefined
+            );
+        };
+
+        it('locks out further attempts after too many failures, even with the right password', async () => {
+            withCredentials();
+            loginRateLimiter.recordFailure(['user:admin']);
+            for (let i = 1; i < MAX_FAILED_ATTEMPTS; i++) {
+                loginRateLimiter.recordFailure(['user:admin']);
+            }
+
+            const res = await request(app).post('/login').send({ username: 'admin', password: 'password' });
+
+            expect(res.status).toBe(429);
+            expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+        });
+
+        it('counts failed logins towards the lockout', async () => {
+            withCredentials();
+            for (let i = 0; i < 3; i++) {
+                await request(app).post('/login').send({ username: 'admin', password: 'wrong' });
+            }
+            for (let i = 3; i < MAX_FAILED_ATTEMPTS; i++) {
+                loginRateLimiter.recordFailure(['user:admin']);
+            }
+
+            const res = await request(app).post('/login').send({ username: 'admin', password: 'password' });
+            expect(res.status).toBe(429);
+        });
+
+        it('rejects a body without a string username and password instead of erroring', async () => {
+            withCredentials();
+
+            const res = await request(app).post('/login').send({ username: { $ne: null }, password: ['x'] });
+
+            expect(res.status).toBe(401);
+        });
+
+        it('issues a new session id on login rather than keeping one that existed before', async () => {
+            withCredentials();
+            await driver.sessionSet('known-before-login', '{}', Date.now() + 60000);
+
+            const res = await request(app)
+                .post('/login')
+                .set('Cookie', 'iplayarr.sid=known-before-login')
+                .send({ username: 'admin', password: 'password' });
+
+            expect(res.status).toBe(200);
+            const cookie = ([] as string[]).concat(res.headers['set-cookie']).join(';');
+            expect(cookie).toContain('iplayarr.sid=');
+            expect(cookie).not.toContain('known-before-login');
+            expect(await driver.sessionGet('known-before-login')).toBeUndefined();
+        });
+
+        it('marks the session cookie Secure when reached over HTTPS through a proxy, and not over plain HTTP', async () => {
+            withCredentials();
+            const viaHttps = await request(app)
+                .post('/login')
+                .set('X-Forwarded-Proto', 'https')
+                .send({ username: 'admin', password: 'password' });
+            const viaHttp = await request(app).post('/login').send({ username: 'admin', password: 'password' });
+
+            expect(([] as string[]).concat(viaHttps.headers['set-cookie']).join(';')).toMatch(/;\s*Secure/i);
+            expect(([] as string[]).concat(viaHttp.headers['set-cookie']).join(';')).not.toMatch(/;\s*Secure/i);
         });
     });
 

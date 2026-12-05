@@ -325,12 +325,27 @@ describe('NativeScheduleService', () => {
         });
 
         it('does not retry errors that are not a rate limit, server error or network failure', async () => {
-            (axios.get as jest.Mock).mockRejectedValue(httpError(404));
+            (axios.get as jest.Mock).mockRejectedValue(httpError(403));
 
             await NativeScheduleService.getPidsFromSchedulePage('https://schedule');
 
             expect(axios.get).toHaveBeenCalledTimes(1);
             expect(NativeScheduleService.failedPages).toBe(1);
         });
+
+        it.each([404, 410])(
+            'treats a %i as a page that does not exist, not as a failed page to retry the whole feed for',
+            async (status) => {
+                (axios.get as jest.Mock).mockRejectedValue(httpError(status));
+
+                const pids = await NativeScheduleService.getPidsFromSchedulePage(
+                    'https://www.bbc.co.uk/schedules/p00gone/2026/12/04'
+                );
+
+                expect(pids).toEqual([]);
+                expect(axios.get).toHaveBeenCalledTimes(1);
+                expect(NativeScheduleService.failedPages).toBe(0);
+            }
+        );
     });
 });

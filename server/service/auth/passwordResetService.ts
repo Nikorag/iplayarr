@@ -1,6 +1,7 @@
 import { v4 } from 'uuid';
 
 import { IplayarrParameter } from '../../types/IplayarrParameters';
+import { safeEqual } from '../../utils/security';
 import configService from '../configService';
 
 const RESET_TOKEN_TTL_MS = 300000;
@@ -20,7 +21,7 @@ const passwordResetService = {
     },
 
     resetPassword: async (key: string) => {
-        if (token != '' && key == token) {
+        if (token != '' && safeEqual(key, token)) {
             token = '';
             clearTimeout(resetTimer);
             await configService.setParameter(IplayarrParameter.AUTH_USERNAME, configService.defaultConfigMap.AUTH_USERNAME);

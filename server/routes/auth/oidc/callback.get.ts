@@ -6,34 +6,30 @@ import configService from '../../../service/configService';
 import { IplayarrParameter } from '../../../types/IplayarrParameters';
 import { ApiError, ApiResponse } from '../../../types/responses/ApiResponse';
 import { withBasePath } from '../../../utils/basePath';
+import { safeEqual } from '../../../utils/security';
 
 export default defineEventHandler(async (event) => {
-    const allowedEmailsList = (await configService.getParameter(IplayarrParameter.OIDC_ALLOWED_EMAILS)) || '';
-    const allowedEmails = allowedEmailsList.split(',').map((email) => email.trim().toLowerCase());
     const query = getQuery(event);
-    const code = query.code as string;
     const session = await sessionService.get(event);
-    const codeVerifier = session.data.codeVerifier;
+    const { codeVerifier, state, oidcTest } = session.data;
 
-    if (!code || !codeVerifier) {
+    // The flow must have been started by this browser session: same state, and a verifier to finish it with
+    if (typeof query.code !== 'string' || !codeVerifier || !state || !safeEqual(query.state as string, state)) {
         setResponseStatus(event, 400);
         return { error: ApiError.INVALID_INPUT } as ApiResponse;
     }
 
-    const stateParam = query.state as string;
-    const stateData = JSON.parse(Buffer.from(stateParam, 'base64url').toString());
-    const isTest = stateData.mode === 'test';
-    const email: string | undefined = isTest
-        ? await OIDCService.getUserEmail(
-              event,
-              stateData.details.configUrl,
-              stateData.details.clientId,
-              stateData.details.clientSecret
-          )
+    const email: string | undefined = oidcTest
+        ? await OIDCService.getUserEmail(event, oidcTest.configUrl, oidcTest.clientId, oidcTest.clientSecret)
         : await OIDCService.validateUser(event);
-    const validUser = email && allowedEmails.includes(email.toLowerCase());
 
-    if (isTest) {
+    // Single use, whatever the outcome
+    session.data.codeVerifier = undefined;
+    session.data.state = undefined;
+    session.data.oidcTest = undefined;
+
+    if (oidcTest) {
+        await sessionService.save(event);
         setHeader(event, 'Content-Type', 'text/html');
         return `
     <html>
@@ -42,22 +38,29 @@ export default defineEventHandler(async (event) => {
           const channel = new BroadcastChannel('oidc-test');
           channel.postMessage({
             type: 'oidc-test-result',
-            success: true,
-            email: ${JSON.stringify(email)?.replace(/</g, '\\u003c')}
+            success: ${email ? 'true' : 'false'},
+            email: ${(JSON.stringify(email) ?? 'null').replace(/</g, '\\u003c')}
           });
           setTimeout(() => window.close(), 500);
         </script>
-        <p>You can close this tab.</p>
+        <p>${email ? 'You can close this tab.' : 'The OIDC test failed, check the iPlayarr logs. You can close this tab.'}</p>
       </body>
     </html>
 `;
     }
 
-    if (!validUser) {
+    const allowedEmails = ((await configService.getParameter(IplayarrParameter.OIDC_ALLOWED_EMAILS)) || '')
+        .split(',')
+        .map((allowed) => allowed.trim().toLowerCase())
+        .filter(Boolean);
+
+    if (!email || !allowedEmails.includes(email.toLowerCase())) {
+        await sessionService.save(event);
         setResponseStatus(event, 401);
         return { error: ApiError.INVALID_CREDENTIALS } as ApiResponse;
     }
 
+    await sessionService.regenerate(event);
     session.data.user = { username: email };
     await sessionService.save(event);
     return sendRedirect(event, withBasePath('/queue'));

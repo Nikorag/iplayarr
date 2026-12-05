@@ -17,7 +17,12 @@ jest.mock('../../server/types/QueuedStorage', () => {
     return {
         QueuedStorage: jest.fn().mockImplementation(() => ({
             keys: jest.fn(() => Promise.resolve(Array.from(data.keys()))),
-            getItem: jest.fn((key) => Promise.resolve(data.get(key))),
+            update: jest.fn(async function (this: any, key: string, change: (current: any) => any) {
+            const next = await change(await this.getItem(key));
+            await this.setItem(key, next);
+            return next;
+        }),
+        getItem: jest.fn((key) => Promise.resolve(data.get(key))),
             setItem: jest.fn((key, value) => {
                 data.set(key, value);
                 return Promise.resolve();

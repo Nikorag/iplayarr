@@ -151,7 +151,11 @@ function freePort(): Promise<number> {
 async function withBundledRedis<R>(dumpFile: string, work: (client: any) => Promise<R>): Promise<R> {
     const binary = process.env.REDIS_SERVER_BIN || '/redis/redis-server';
     if (!fs.existsSync(binary)) {
-        throw new Error(`Found ${dumpFile} but the redis-server binary (${binary}) is not available to read it`);
+        throw new Error(
+            `Found ${dumpFile} but this image does not include Redis to read it with. ` +
+                'Start the Redis variant of the image once (nikorag/iplayarr:latest-redis, same volumes and settings) ' +
+                'to import your old data, after which you can switch back to the standard image'
+        );
     }
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-redis-'));
@@ -189,7 +193,8 @@ export async function migrateFromRedisIfNeeded(log: (...args: any[]) => void = c
     let source: string;
     let run: () => Promise<MigrationResult>;
 
-    if (process.env.REDIS_HOST) {
+    // The Redis bundled in the "-redis" image is only a cache, started empty: it is never a source of old data
+    if (process.env.REDIS_HOST && process.env.REDIS_BUNDLED !== 'true') {
         const host = process.env.REDIS_HOST;
         const port = process.env.REDIS_PORT ? parseInt(process.env.REDIS_PORT) : 6379;
         source = `external Redis at ${host}:${port}`;

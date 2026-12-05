@@ -1,4 +1,7 @@
+import fs from 'fs';
 import RedisMock from 'ioredis-mock';
+import os from 'os';
+import path from 'path';
 
 import { SqliteDriver } from '../../server/db/sqliteDriver';
 import { importFromRedis, migrateFromRedisIfNeeded, MIGRATION_MARKER } from '../../server/migration/redisMigrationService';
@@ -63,6 +66,41 @@ describe('redis migration', () => {
         await migrateFromRedisIfNeeded(log);
 
         expect(log).not.toHaveBeenCalled();
+        expect(await driver.metaGet(MIGRATION_MARKER)).toBeUndefined();
+    });
+
+    it('does not treat the cache Redis bundled in the -redis image as an old install to import', async () => {
+        process.env.REDIS_DATA_DIR = '/nonexistent';
+        process.env.REDIS_HOST = 'unreachable.invalid';
+        process.env.REDIS_BUNDLED = 'true';
+        const log = jest.fn();
+
+        try {
+            await migrateFromRedisIfNeeded(log);
+        } finally {
+            delete process.env.REDIS_BUNDLED;
+            delete process.env.REDIS_HOST;
+        }
+
+        expect(log).not.toHaveBeenCalled();
+        expect(await driver.metaGet(MIGRATION_MARKER)).toBeUndefined();
+    });
+
+    it('points at the -redis image when an old dump.rdb is found but this image has no Redis to read it', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-migration-test-'));
+        fs.writeFileSync(path.join(dir, 'dump.rdb'), 'REDIS');
+        process.env.REDIS_DATA_DIR = dir;
+        process.env.REDIS_SERVER_BIN = path.join(dir, 'no-redis-server-here');
+        delete process.env.REDIS_HOST;
+
+        try {
+            await expect(migrateFromRedisIfNeeded(jest.fn())).rejects.toThrow(/nikorag\/iplayarr:latest-redis/);
+        } finally {
+            delete process.env.REDIS_SERVER_BIN;
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+
+        // Nothing is marked as done, so the import still happens when the right image is started
         expect(await driver.metaGet(MIGRATION_MARKER)).toBeUndefined();
     });
 

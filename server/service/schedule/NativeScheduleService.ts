@@ -1,6 +1,5 @@
 import axios from 'axios';
 import https from 'https';
-import { JSDOM } from 'jsdom';
 import pLimit from 'p-limit';
 
 import { ChannelDefinition, ChannelSchedule } from '../../constants/ChannelSchedule';
@@ -15,6 +14,7 @@ import loggingService from '../loggingService';
 import NativeSearchService from '../search/NativeSearchService';
 import synonymService from '../synonymService';
 import { AbstractScheduleService } from './AbstractScheduleService';
+import { parseSchedulePage } from './schedulePageParser';
 
 // How long a cached feed is served before a background refresh is started
 const STALE_AFTER_MS = 2700 * 1000;
@@ -204,32 +204,7 @@ class NativeScheduleService implements AbstractScheduleService {
     async getPidsFromSchedulePage(url: string): Promise<string[]> {
         try {
             const data = await this.#fetchWithRetry(url);
-            // Parsing a schedule page is the most expensive synchronous step of a refresh. Let anything that is
-            // waiting (an RSS request from Sonarr, a health check) run before each one.
-            await new Promise((resolve) => setImmediate(resolve));
-            const dom = new JSDOM(data);
-            const document = dom.window.document;
-            const titles = Array.from(document.querySelectorAll('.programme__titles a'));
-
-            const now = new Date();
-
-            const filtered = titles.filter((titleElement) => {
-                const label = titleElement.getAttribute('aria-label');
-                if (!label) return false;
-
-                const dateStr = label.split(':')[0].trim(); // e.g., "27 Apr 07:00"
-                const parsedDate = parseDateString(dateStr);
-
-                if (!parsedDate) return false;
-
-                return parsedDate <= now; // keep only if not in the future
-            }).map((titleElement) => {
-                const href = titleElement.getAttribute('href');
-                return href?.split('/').pop() || ''; // Extract the PID from the URL
-            });
-
-            dom.window.close();
-            return filtered;
+            return parseSchedulePage(data, url);
         } catch (error: any) {
             if (PERMANENT_STATUSES.includes(error?.response?.status)) {
                 // The page isn't there (a channel the BBC has dropped, a day it has no schedule for). Asking
@@ -296,13 +271,6 @@ class NativeScheduleService implements AbstractScheduleService {
     #describe(error: any): string {
         return error?.response?.status ? `HTTP ${error.response.status}` : (error?.code ?? error?.message ?? 'unknown error');
     }
-}
-
-function parseDateString(dateStr: string): Date | null {
-    const currentYear = new Date().getFullYear();
-    const fullStr = `${dateStr} ${currentYear}`;
-    const parsed = new Date(Date.parse(fullStr));
-    return isNaN(parsed.getTime()) ? null : parsed;
 }
 
 export default new NativeScheduleService();

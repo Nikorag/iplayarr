@@ -72,15 +72,24 @@ describe('SettingsRoute', () => {
         it('saves if body valid', async () => {
             mockedConfigFormValidator.validate.mockResolvedValue({});
             mockedConfigService.setParameter.mockResolvedValue();
-            const body = { FOO: 'BAR', BAZ: 'QUX' };
+            const body = { ACTIVE_LIMIT: '2', OUTPUT_FORMAT: 'mkv' };
             const response = await request(app).put('/').send(body);
             expect(response.statusCode).toBe(200);
             expect(response.body).toEqual(body);
             expect(mockedConfigFormValidator.validate).toHaveBeenCalledTimes(1);
             expect(mockedConfigFormValidator.validate).toHaveBeenCalledWith(body);
             expect(mockedConfigService.setParameter).toHaveBeenCalledTimes(2);
-            expect(mockedConfigService.setParameter).toHaveBeenCalledWith('FOO', 'BAR');
-            expect(mockedConfigService.setParameter).toHaveBeenCalledWith('BAZ', 'QUX');
+            expect(mockedConfigService.setParameter).toHaveBeenCalledWith('ACTIVE_LIMIT', '2');
+            expect(mockedConfigService.setParameter).toHaveBeenCalledWith('OUTPUT_FORMAT', 'mkv');
+        });
+
+        it('ignores keys that are not settings', async () => {
+            mockedConfigFormValidator.validate.mockResolvedValue({});
+            mockedConfigService.setParameter.mockResolvedValue();
+            const response = await request(app).put('/').send({ ACTIVE_LIMIT: '2', __proto__x: 'y', NOT_A_SETTING: 'z' });
+            expect(response.statusCode).toBe(200);
+            expect(mockedConfigService.setParameter).toHaveBeenCalledTimes(1);
+            expect(mockedConfigService.setParameter).toHaveBeenCalledWith('ACTIVE_LIMIT', '2');
         });
 
         it('errors if body is invalid', async () => {

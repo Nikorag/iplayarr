@@ -25,6 +25,8 @@ const MIN_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const FEED_RETENTION_SECONDS = 24 * 60 * 60;
 const SCHEDULE_PAGE_ATTEMPTS = 3;
 const MAX_RETRY_DELAY_MS = 30 * 1000;
+// Responses that mean "this page does not exist", as opposed to "try again later"
+const PERMANENT_STATUSES = [404, 410];
 const RETRYABLE_NETWORK_CODES = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED'];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,6 +39,8 @@ class NativeScheduleService implements AbstractScheduleService {
     // Schedule pages that could not be loaded (after retries) during the current refresh
     failedPages: number = 0;
     retryBaseDelayMs: number = 1000;
+    // Channels already reported as missing, so the warning is logged once rather than on every refresh
+    missingChannelsWarned: Set<string> = new Set();
 
     async refreshCache(): Promise<void> {
         if (this.caching) {
@@ -200,6 +204,9 @@ class NativeScheduleService implements AbstractScheduleService {
     async getPidsFromSchedulePage(url: string): Promise<string[]> {
         try {
             const data = await this.#fetchWithRetry(url);
+            // Parsing a schedule page is the most expensive synchronous step of a refresh. Let anything that is
+            // waiting (an RSS request from Sonarr, a health check) run before each one.
+            await new Promise((resolve) => setImmediate(resolve));
             const dom = new JSDOM(data);
             const document = dom.window.document;
             const titles = Array.from(document.querySelectorAll('.programme__titles a'));
@@ -221,11 +228,28 @@ class NativeScheduleService implements AbstractScheduleService {
                 return href?.split('/').pop() || ''; // Extract the PID from the URL
             });
 
+            dom.window.close();
             return filtered;
-        } catch (error) {
+        } catch (error: any) {
+            if (PERMANENT_STATUSES.includes(error?.response?.status)) {
+                // The page isn't there (a channel the BBC has dropped, a day it has no schedule for). Asking
+                // again won't change that, so it is not a reason to call the feed incomplete and retry early.
+                this.#warnMissingOnce(url, error.response.status);
+                return [];
+            }
             this.failedPages++;
             loggingService.error(`Error fetching schedule page: ${url} — ${error}`);
             return [];
+        }
+    }
+
+    #warnMissingOnce(url: string, status: number): void {
+        const channel = url.split('/schedules/')[1]?.split('/')[0] ?? url;
+        if (!this.missingChannelsWarned.has(channel)) {
+            this.missingChannelsWarned.add(channel);
+            loggingService.log(
+                `Schedule page ${url} returned HTTP ${status}; skipping it. If this channel has gone for good it should be removed from ChannelSchedule.`
+            );
         }
     }
 

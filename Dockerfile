@@ -1,9 +1,13 @@
-# Redis is no longer run by iPlayarr. The binary is only kept so existing installs can
-# import their old bundled-Redis data (dump.rdb) into the new database on first start.
+# Two variants of the image are built from this file, chosen with --build-arg VARIANT=...
+#   standard (default)  no Redis. Data is in SQLite/Postgres and the cache is held in memory.
+#   redis               also bundles redis-server, which is run inside the container as the cache, and
+#                       lets installs from before the database move import their old dump.rdb on first start.
+ARG VARIANT=standard
+
 FROM redis:alpine AS redis
 
-# Main build stage
-FROM node:24-alpine3.24
+# Everything both variants share
+FROM node:24-alpine3.24 AS base
 
 RUN apk --update add \
     ffmpeg \
@@ -37,8 +41,8 @@ ENV CACHE_LOCATION=/data
 # SQLite database lives in the /config volume (same place the old bundled Redis kept its dump.rdb).
 # Set DATABASE_URL to a postgres:// connection string to use Postgres instead.
 ENV SQLITE_PATH=/config/iplayarr.db
+# Where a pre-database install kept its dump.rdb (only the redis variant can import it)
 ENV REDIS_DATA_DIR=/config
-ENV REDIS_SERVER_BIN=/redis/redis-server
 
 WORKDIR /ytdlp
 
@@ -47,11 +51,6 @@ RUN wget -q https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
 RUN chmod +x ./yt-dlp
 
 ENV YTDLP_EXEC=/ytdlp/yt-dlp
-
-# Copy Redis binary (used only by the one-off legacy data migration)
-WORKDIR /redis
-COPY --from=redis /usr/local/bin/redis-server /redis/redis-server
-RUN chmod +x /redis/redis-server
 
 # Install iplayarr
 WORKDIR /app
@@ -72,6 +71,19 @@ RUN for module in better-sqlite3 bcrypt; do \
 RUN rm -rf node_modules .nuxt app server tests
 
 ENV LOG_DIR=/logs
+
+FROM base AS variant-standard
+ENV IPLAYARR_VARIANT=standard
+
+FROM base AS variant-redis
+COPY --from=redis /usr/local/bin/redis-server /redis/redis-server
+RUN chmod +x /redis/redis-server
+ENV IPLAYARR_VARIANT=redis
+ENV REDIS_SERVER_BIN=/redis/redis-server
+
+FROM variant-${VARIANT}
+ARG VARIANT
+LABEL io.iplayarr.variant="${VARIANT}"
 
 ENTRYPOINT [ "./docker_entry.sh" ]
 CMD ["npm", "run", "start"]

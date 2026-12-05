@@ -13,11 +13,42 @@ export interface ConfigMap {
     [key: string]: string;
 }
 
-async function getConfigMap(): Promise<ConfigMap> {
-    return (await storage.getItem('config')) || {};
+// Settings are read constantly (several times per request, thousands of times per schedule refresh), so the
+// stored map is held in memory and only re-read after something here changes it.
+let cachedConfig: Promise<ConfigMap> | undefined;
+
+function getConfigMap(): Promise<ConfigMap> {
+    if (!cachedConfig) {
+        const loading: Promise<ConfigMap> = storage.getItem('config').then((config) => config || {});
+        cachedConfig = loading;
+        // Don't hold on to a failed read
+        loading.catch(() => {
+            if (cachedConfig === loading) {
+                cachedConfig = undefined;
+            }
+        });
+    }
+    return cachedConfig;
+}
+
+async function updateConfigMap(change: (config: ConfigMap) => void): Promise<void> {
+    try {
+        await storage.update<ConfigMap>('config', (current) => {
+            const config = { ...(current ?? {}) };
+            change(config);
+            return config;
+        });
+    } finally {
+        cachedConfig = undefined;
+    }
 }
 
 const configService = {
+    /** Drops the in-memory copy of the settings, for when the stored config was changed behind this service's back. */
+    invalidateCache: (): void => {
+        cachedConfig = undefined;
+    },
+
     getAllConfig: async (): Promise<ConfigMap> => {
         const configMap: ConfigMap = {};
         for (const param of Object.values(IplayarrParameter)) {
@@ -72,19 +103,19 @@ const configService = {
     },
 
     setParameter: async (parameter: IplayarrParameter, value: string): Promise<void> => {
-        const configMap = await getConfigMap();
-        const oldValue = configMap[parameter];
-        configMap[parameter] = value;
-        await storage.setItem('config', configMap);
+        const oldValue = (await getConfigMap())[parameter];
+        await updateConfigMap((config) => {
+            config[parameter] = value;
+        });
         if (parameter == IplayarrParameter.NATIVE_SEARCH && oldValue != value) {
             searchFacade.clearSearchCache();
         }
     },
 
     removeParameter: async (parameter: IplayarrParameter): Promise<void> => {
-        const configMap = await getConfigMap();
-        delete configMap[parameter];
-        await storage.setItem('config', configMap);
+        await updateConfigMap((config) => {
+            delete config[parameter];
+        });
     },
 };
 

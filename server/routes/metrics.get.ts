@@ -8,13 +8,14 @@ import queueService from '../service/queueService';
 import StatisticsService from '../service/stats/StatisticsService';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { QueueEntryStatus } from '../types/responses/sabnzbd/QueueResponse';
+import { safeEqual } from '../utils/security';
 
 const isAuthorised = async (event: Parameters<typeof sessionService.getUser>[0]): Promise<boolean> => {
     // Prometheus can't log in, so accept the API key as `?apikey=` or as a bearer token, as well as a normal session
     const apiKey = await configService.getParameter(IplayarrParameter.API_KEY);
     const bearer = getHeader(event, 'authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
     const provided = (getQuery(event).apikey as string | undefined) ?? bearer;
-    if (apiKey && provided === apiKey) {
+    if (apiKey && safeEqual(provided, apiKey)) {
         return true;
     }
     return Boolean(await sessionService.getUser(event));

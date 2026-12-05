@@ -11,36 +11,40 @@ import AbstractSearchService from './AbstractSearchService';
 class GetIplayerSearchService implements AbstractSearchService {
     async search(term: string, synonym?: Synonym): Promise<IPlayerSearchResult[]> {
         const { sizeFactor } = await getQualityProfile();
-        return new Promise(async (resolve, reject) => {
+        const { exec, args } = await getIplayerExecutableService.getSearchParameters(term, synonym);
+
+        loggingService.debug(`Executing get_iplayer with args: ${args.join(' ')}`);
+        return new Promise((resolve, reject) => {
             const awaitingPromises: Promise<void>[] = [];
             const results: IPlayerSearchResult[] = [];
-            const { exec, args } = await getIplayerExecutableService.getSearchParameters(term, synonym);
-
-            loggingService.debug(`Executing get_iplayer with args: ${args.join(' ')}`);
-            const searchProcess = spawn(exec as string, args, { shell: true });
+            // No shell: the search term comes straight from the request and must only ever be an argument
+            const searchProcess = spawn(exec as string, args);
 
             searchProcess.stdout.on('data', (data) => {
                 loggingService.debug(data.toString().trim());
-                awaitingPromises.push(getIplayerExecutableService.parseResults(
-                    term,
-                    data,
-                    sizeFactor
-                ).then((chunkResults: IPlayerSearchResult[]) => {
-                    chunkResults.forEach((chunk) => results.push(chunk));
-                }));
+                awaitingPromises.push(
+                    getIplayerExecutableService
+                        .parseResults(term, data, sizeFactor)
+                        .then((chunkResults: IPlayerSearchResult[]) => {
+                            chunkResults.forEach((chunk) => results.push(chunk));
+                        })
+                );
             });
 
             searchProcess.stderr.on('data', (data) => {
                 loggingService.error(data.toString().trim());
             });
 
-            searchProcess.on('close', async (code) => {
-                if (code === 0) {
-                    await Promise.all(awaitingPromises);
-                    resolve(await getIplayerExecutableService.processCompletedSearch(results, synonym));
-                } else {
+            searchProcess.on('error', (err) => reject(new Error(`Could not run get_iplayer: ${err.message}`)));
+
+            searchProcess.on('close', (code) => {
+                if (code !== 0) {
                     reject(new Error(`Process exited with code ${code}`));
+                    return;
                 }
+                Promise.all(awaitingPromises)
+                    .then(() => getIplayerExecutableService.processCompletedSearch(results, synonym))
+                    .then(resolve, reject);
             });
         });
     }

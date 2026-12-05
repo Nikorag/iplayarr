@@ -16,6 +16,8 @@ export class AbstractSabNZBDActionEndpoint {
 
     handler = async (event: H3Event) => {
         const name = (getQuery(event) as ActionQueryString).name ?? '_default';
-        return this.actionDirectory[name](event);
+        // An action this endpoint doesn't have (SABnzbd has many) falls back to the listing rather than crashing
+        const action = Object.prototype.hasOwnProperty.call(this.actionDirectory, name) ? name : '_default';
+        return this.actionDirectory[action](event);
     }
 }

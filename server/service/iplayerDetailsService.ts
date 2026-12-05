@@ -5,6 +5,7 @@ import { IPlayerDetails } from '../types/IPlayerDetails';
 import { IPlayerEpisodeMetadata, IPlayerEpisodesResponse, IPlayerMetadataResponse } from '../types/responses/IPlayerMetadataResponse';
 import { calculateSeasonAndEpisode } from '../utils/Utils';
 import CacheService from './cache/cacheService';
+import loggingService from './loggingService';
 
 class IPlayerDetailsService {
     metadataCache: CacheService<IPlayerMetadataResponse> = new CacheService('metadata_cache', 86400); // 24 hours
@@ -62,7 +63,7 @@ class IPlayerDetailsService {
                 return response.data;
             });
         } catch (error) {
-            console.error(`Error fetching metadata for PID ${pid}: ${error}`);
+            loggingService.error(`Error fetching metadata for PID ${pid}: ${error}`);
             throw error;
         }
     }

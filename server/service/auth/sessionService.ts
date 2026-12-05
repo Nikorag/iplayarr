@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import { deleteCookie, getCookie, H3Event, setCookie } from 'h3';
+import { deleteCookie, getCookie, getRequestProtocol, H3Event, setCookie } from 'h3';
 
 import { getDatabase } from '../../db/database';
 import { IplayarrParameter } from '../../types/IplayarrParameters';
@@ -7,10 +7,18 @@ import User from '../../types/User';
 import { getBasePath } from '../../utils/basePath';
 import configService from '../configService';
 
+/** The provider details of an OIDC "Test" run, kept server side for the callback rather than sent round in the URL */
+export interface OidcTestDetails {
+    configUrl: string;
+    clientId: string;
+    clientSecret: string;
+}
+
 export interface SessionData {
     user?: User;
     codeVerifier?: string;
     state?: string;
+    oidcTest?: OidcTestDetails;
 }
 
 export interface Session {
@@ -79,11 +87,24 @@ const sessionService = {
         setCookie(event, COOKIE_NAME, session.id, {
             httpOnly: true,
             sameSite: 'lax',
-            secure: false,
+            // Only sent over HTTPS when that is how iPlayarr is being reached (directly or via a reverse proxy)
+            secure: getRequestProtocol(event, { xForwardedProto: true }) === 'https',
             // Scoped to the URL base so the cookie isn't sent to other apps on the same host
             path: getBasePath() || '/',
             maxAge: SESSION_TTL_MS / 1000,
         });
+    },
+
+    /**
+     * Gives the session a new id (keeping its data) and forgets the old one. Called when someone logs in, so an
+     * id that was known before the login can't be used afterwards.
+     */
+    regenerate: async (event: H3Event): Promise<Session> => {
+        const session = await sessionService.get(event);
+        const oldId = session.id;
+        session.id = randomBytes(32).toString('hex');
+        await sessionService.remove(oldId);
+        return session;
     },
 
     destroy: async (event: H3Event): Promise<void> => {

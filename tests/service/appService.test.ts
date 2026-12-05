@@ -14,6 +14,11 @@ jest.mock('uuid', () => ({ v4: jest.fn() }));
 const mockStorageData: Record<string, any> = {};
 jest.mock('../../server/types/QueuedStorage', () => {
     const mockStorageInstance = {
+        update: jest.fn(async function (this: any, key: string, change: (current: any) => any) {
+            const next = await change(await this.getItem(key));
+            await this.setItem(key, next);
+            return next;
+        }),
         getItem: jest.fn((key: string) => {
             return Promise.resolve(mockStorageData[key]);
         }),

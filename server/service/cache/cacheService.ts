@@ -81,10 +81,16 @@ export default class CacheService<T> {
 
     async clear(): Promise<void> {
         if (isRedisCacheEnabled()) {
-            const keys = await getRedisClient().keys(`${this.prefix}_*`);
-            if (keys.length) {
-                await getRedisClient().del(keys);
-            }
+            // SCAN rather than KEYS, which blocks Redis while it walks every key
+            const redis = getRedisClient();
+            let cursor = '0';
+            do {
+                const [next, keys] = await redis.scan(cursor, 'MATCH', `${this.prefix}_*`, 'COUNT', 100);
+                cursor = next;
+                if (keys.length) {
+                    await redis.del(...keys);
+                }
+            } while (cursor !== '0');
             return;
         }
         this.entries.clear();

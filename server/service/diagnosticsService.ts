@@ -116,7 +116,7 @@ const diagnosticsService = {
         const name = 'get_iplayer';
         try {
             const { exec, args } = await getIplayerExecutableService.getIPlayerExec();
-            const output = await run(exec, [...args, '--help'], { shell: true, tolerateExitCode: true });
+            const output = await run(exec, [...args, '--help'], { tolerateExitCode: true });
             const installed = /get_iplayer v?(\d+(?:\.\d+)+)/i.exec(output)?.[1];
             if (!installed) {
                 return check('get_iplayer', name, 'ok', 'Installed (version not reported)');

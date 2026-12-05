@@ -18,7 +18,12 @@ export default defineEventHandler(async (event) => {
             invalid_fields: validationResult,
         } as ApiResponse;
     }
+    const knownParameters: string[] = Object.values(IplayarrParameter);
     for (const key of Object.keys(body)) {
+        // Only real settings are stored; anything else in the request is ignored
+        if (!knownParameters.includes(key)) {
+            continue;
+        }
         const val = body[key];
         if (key == IplayarrParameter.AUTH_PASSWORD) {
             const existing = await configService.getParameter(IplayarrParameter.AUTH_PASSWORD);

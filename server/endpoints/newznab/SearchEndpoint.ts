@@ -6,7 +6,7 @@ import statisticsService from '../../service/stats/StatisticsService';
 import { SearchHistoryEntry } from '../../types/data/SearchHistoryEntry';
 import { IPlayerSearchResult, VideoType } from '../../types/IPlayerSearchResult';
 import { NewzNabAttr, NewzNabSearchResponse } from '../../types/responses/newznab/NewzNabSearchResponse';
-import { createNZBDownloadLink } from '../../utils/Utils';
+import { buildNZBDownloadLink, getNZBDownloadBaseUrl } from '../../utils/Utils';
 
 interface SearchRequest {
     q: string;
@@ -42,9 +42,10 @@ export default async (event: H3Event) => {
 
     const pubDate: string = date.toUTCString().replace('GMT', '+0000');
 
-    const items = await Promise.all(
-        results.map(async (result) => {
-            const downloadLink = await createNZBDownloadLink(event, result, query.apikey as string, app);
+    // Resolved once: looking the app up for each of ~1,000 feed items was a database read per item
+    const downloadBaseUrl = await getNZBDownloadBaseUrl(event, app);
+    const items = results.map((result) => {
+            const downloadLink = buildNZBDownloadLink(downloadBaseUrl, result, query.apikey as string, app);
             return {
                 title: result.nzbName,
                 description: result.nzbName,
@@ -68,8 +69,7 @@ export default async (event: H3Event) => {
                     },
                 },
             };
-        })
-    );
+    });
 
     const searchResponse: NewzNabSearchResponse = {
         $: {

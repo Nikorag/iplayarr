@@ -5,10 +5,16 @@ import queueService from '../../service/queueService';
 import { VideoType } from '../../types/IPlayerSearchResult';
 import { ApiError, ApiResponse } from '../../types/responses/ApiResponse';
 import { IPlayerMetadataResponse } from '../../types/responses/IPlayerMetadataResponse';
+import { isValidPid } from '../../utils/security';
 
 export default defineEventHandler(async (event) => {
     const { pid } = getQuery(event) as any;
     let { nzbName, type } = getQuery(event) as any;
+
+    if (!isValidPid(pid)) {
+        setResponseStatus(event, 400);
+        return { error: ApiError.INVALID_INPUT, message: 'Invalid programme id' } as ApiResponse;
+    }
 
     if (!nzbName || !type) {
         try {

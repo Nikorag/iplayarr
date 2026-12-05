@@ -7,7 +7,23 @@ import { normalizeTitle, normalizeTitleWithoutYear } from '../utils/titleMatchin
 
 const storage: QueuedStorage = new QueuedStorage();
 
+// Looked up once per programme when the schedule is refreshed, so keep the list in memory between changes
+let cachedSynonyms: Promise<Synonym[]> | undefined;
+
+const change = async (apply: (synonyms: Synonym[]) => Synonym[]): Promise<void> => {
+    try {
+        await storage.update<Synonym[]>('synonyms', (current) => apply(current ?? []));
+    } finally {
+        cachedSynonyms = undefined;
+    }
+};
+
 const synonymService = {
+    /** Drops the in-memory copy of the synonyms, for when the stored list was changed behind this service's back. */
+    invalidateCache: (): void => {
+        cachedSynonyms = undefined;
+    },
+
     getSynonym: async (inputTerm: string, options?: { fromOnly?: boolean }): Promise<Synonym | undefined> => {
         const allSynonyms = await synonymService.getAllSynonyms();
         const matches = (value: string, candidate: string) => !!candidate && normalizeTitle(value) === candidate;
@@ -25,7 +41,17 @@ const synonymService = {
     },
 
     getAllSynonyms: async (): Promise<Synonym[]> => {
-        return (await storage.getItem('synonyms')) || [];
+        if (!cachedSynonyms) {
+            const loading: Promise<Synonym[]> = storage.getItem('synonyms').then((synonyms) => synonyms || []);
+            cachedSynonyms = loading;
+            loading.catch(() => {
+                if (cachedSynonyms === loading) {
+                    cachedSynonyms = undefined;
+                }
+            });
+        }
+        // A copy, so callers can't alter the cached list
+        return [...(await cachedSynonyms)];
     },
 
     addSynonym: async (synonym: Synonym): Promise<void> => {
@@ -33,26 +59,29 @@ const synonymService = {
             const id = v4();
             synonym.id = id;
         }
-        const allSynonyms = await synonymService.getAllSynonyms();
-        allSynonyms.push(synonym);
-        await storage.setItem('synonyms', allSynonyms);
+        await change((synonyms) => [...synonyms, synonym]);
         searchFacade.removeFromSearchCache(synonym.target);
     },
 
     updateSynonym: async (synonym: Synonym): Promise<void> => {
-        await synonymService.removeSynonym(synonym.id);
-        const allSynonyms = await synonymService.getAllSynonyms();
-        allSynonyms.push(synonym);
-        await storage.setItem('synonyms', allSynonyms);
+        let previous: Synonym | undefined;
+        await change((synonyms) => {
+            previous = synonyms.find(({ id }) => id == synonym.id);
+            return [...synonyms.filter(({ id }) => id != synonym.id), synonym];
+        });
+        if (previous) {
+            searchFacade.removeFromSearchCache(previous.target);
+        }
         searchFacade.removeFromSearchCache(synonym.target);
     },
 
     removeSynonym: async (id: string): Promise<void> => {
-        let allSynonyms = await synonymService.getAllSynonyms();
-        const foundSynonym: Synonym | undefined = allSynonyms.find(({ id: savedId }) => savedId == id);
+        let foundSynonym: Synonym | undefined;
+        await change((synonyms) => {
+            foundSynonym = synonyms.find(({ id: savedId }) => savedId == id);
+            return synonyms.filter(({ id: savedId }) => savedId != id);
+        });
         if (foundSynonym) {
-            allSynonyms = allSynonyms.filter(({ id: savedId }) => savedId != id);
-            await storage.setItem('synonyms', allSynonyms);
             searchFacade.removeFromSearchCache(foundSynonym.target);
         }
     },

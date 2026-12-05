@@ -11,20 +11,29 @@ class GetIplayerScheduleService implements AbstractScheduleService {
     async refreshCache(): Promise<void> {
         const { exec, args } = await getIplayerExecutableService.getIPlayerExec();
 
-        //Refresh the cache
-        loggingService.debug(`Executing get_iplayer with args: ${[...args].join(' ')} --cache-rebuild`);
-        const refreshService = spawn(exec as string, [...args, '--cache-rebuild'], { shell: true });
-
-        refreshService.stdout.on('data', (data) => {
-            loggingService.debug(data.toString());
-        });
-
-        refreshService.stderr.on('data', (data) => {
-            loggingService.error(data.toString());
-        });
-
         //Delete failed jobs
-        downloadFacade.cleanupFailedDownloads();
+        Promise.resolve(downloadFacade.cleanupFailedDownloads()).catch((error) =>
+            loggingService.error(`Cleaning up failed downloads failed: ${error?.message ?? error}`)
+        );
+
+        //Refresh the cache, and only report it as refreshed once get_iplayer has actually finished
+        loggingService.debug(`Executing get_iplayer with args: ${[...args].join(' ')} --cache-rebuild`);
+        await new Promise<void>((resolve, reject) => {
+            const refreshService = spawn(exec as string, [...args, '--cache-rebuild']);
+
+            refreshService.stdout.on('data', (data) => {
+                loggingService.debug(data.toString());
+            });
+
+            refreshService.stderr.on('data', (data) => {
+                loggingService.error(data.toString());
+            });
+
+            refreshService.on('error', (err) => reject(new Error(`Could not run get_iplayer: ${err.message}`)));
+            refreshService.on('close', (code) =>
+                code === 0 ? resolve() : reject(new Error(`get_iplayer --cache-rebuild exited with code ${code}`))
+            );
+        });
     }
 
     async getFeed(): Promise<IPlayerSearchResult[]> {

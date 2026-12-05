@@ -28,7 +28,6 @@ const episodeCacheService = {
     },
 
     getEpisodeCache: async (term: string): Promise<IPlayerSearchResult[]> => {
-        await episodeCacheService.buildIndex();
         const result = (await storage.getItem(term))?.results || [];
         return result.map((sr: any) => ({ ...sr, pubDate: new Date(sr.pubDate) }));
     },
@@ -56,14 +55,12 @@ const episodeCacheService = {
     },
 
     getEpisodeCacheForUrl: async (url: string): Promise<IPlayerSearchResult[]> => {
-        await episodeCacheService.buildIndex();
         const allStorage = await storage.values();
         const episodeCache = allStorage.find((item) => item.url && item.url == url);
         return episodeCache?.results || [];
     },
 
     getCachedSeries: async (): Promise<EpisodeCacheDefinition[]> => {
-        await episodeCacheService.buildIndex();
         return (await storage.getItem('series-cache-definition')) || [];
     },
 
@@ -121,7 +118,6 @@ const episodeCacheService = {
     },
 
     cacheEpisodesForUrl: async (inputUrl: string): Promise<boolean> => {
-        await episodeCacheService.buildIndex();
         const { sizeFactor } = await getQualityProfile();
 
         const url = removeAllQueryParams(inputUrl);

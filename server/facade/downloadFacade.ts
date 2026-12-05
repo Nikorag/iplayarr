@@ -17,6 +17,7 @@ import { DownloadClient } from '../types/enums/DownloadClient';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { LogLine, LogLineLevel } from '../types/LogLine';
 import { QueueEntry } from '../types/QueueEntry';
+import { isInsideDirectory, isValidPid, sanitiseFileName } from '../utils/security';
 import { convertToMB, copyWithFallbackAsync, getETA } from '../utils/Utils';
 
 const GEOLOCATION_HINT =
@@ -80,8 +81,17 @@ class DownloadFacade {
     #hinted = new Set<string>();
 
     #processOutput(pid: string, data: any): void {
-        console.log(data.toString());
-        this.#hintAtKnownProblems(pid, data.toString());
+        // Progress lines arrive several times a second and are already shown in the queue, so keep them out of
+        // the container's log and print only what get_iplayer/yt-dlp actually has to say
+        const text: string = data.toString();
+        const worthLogging = text
+            .split('\n')
+            .filter((line) => line.trim() && !progressRegex.test(line))
+            .join('\n');
+        if (worthLogging) {
+            console.log(worthLogging);
+        }
+        this.#hintAtKnownProblems(pid, text);
         const logLine: LogLine = { level: LogLineLevel.INFO, id: pid, message: data.toString(), timestamp: new Date() };
         socketService.emit('log', logLine);
         const downloadDetails: DownloadDetails | undefined = this.#parseProgress(pid, data);
@@ -135,7 +145,13 @@ class DownloadFacade {
 
                         if (candidate) {
                             const oldPath = path.join(directory, candidate);
-                            const newPath = path.join(completeDir, `${queueItem?.nzbName}.${outputFormat}`);
+                            const newPath = path.join(
+                                completeDir,
+                                `${sanitiseFileName(queueItem.nzbName)}.${outputFormat}`
+                            );
+                            if (!isInsideDirectory(completeDir, newPath)) {
+                                throw new Error(`Refusing to write outside the complete directory: ${newPath}`);
+                            }
                             loggingService.debug(pid, `Found video file ${oldPath}, moving to ${newPath}`);
 
                             try {
@@ -178,8 +194,13 @@ class DownloadFacade {
                         metricsService.recordDownload('failed', message);
                     }
                 } catch (err: any) {
-                    loggingService.error(err);
-                    metricsService.recordDownload('failed', err?.message ?? String(err));
+                    const message = err?.message ?? String(err);
+                    loggingService.error(pid, `Post-processing failed for '${queueItem.nzbName}': ${message}`);
+                    // Tell Sonarr/Radarr it failed, otherwise the grab just vanishes from the queue
+                    await Promise.resolve(historyService.addFailure(queueItem, message)).catch((historyErr) =>
+                        loggingService.error(pid, `Could not record the failure: ${historyErr}`)
+                    );
+                    metricsService.recordDownload('failed', message);
                 }
             }
         } else if (code === null) {
@@ -209,7 +230,13 @@ class DownloadFacade {
         if (!downloadDir) {
             throw new Error('DOWNLOAD_DIR is not set. Configure the download directory in Settings or via the DOWNLOAD_DIR environment variable.');
         }
-        const pidDir = `${downloadDir}/${pid}`;
+        if (!isValidPid(pid)) {
+            throw new Error(`'${pid}' is not a valid programme id`);
+        }
+        const pidDir = path.join(downloadDir, pid);
+        if (!isInsideDirectory(downloadDir, pidDir) || path.resolve(pidDir) === path.resolve(downloadDir)) {
+            throw new Error(`Refusing to download outside the download directory: ${pidDir}`);
+        }
         await fs.mkdir(pidDir, { recursive: true });
         await fs.writeFile(`${pidDir}/${timestampFile}`, '');
         return pidDir;
@@ -249,7 +276,7 @@ class DownloadFacade {
         try {
             entries = await fs.readdir(downloadDir, { withFileTypes: true });
         } catch (err) {
-            console.error('Error reading directory:', err);
+            loggingService.error(`Error reading download directory ${downloadDir}: ${err}`);
             return;
         }
 
@@ -273,7 +300,7 @@ class DownloadFacade {
                 }
             } catch (err: any) {
                 // Ignore missing files
-                if (err.code !== 'ENOENT') console.error(`Error checking ${filePath}:`, err);
+                if (err.code !== 'ENOENT') loggingService.error(`Error checking ${filePath}: ${err}`);
             }
         }
     }

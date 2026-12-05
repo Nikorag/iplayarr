@@ -1,10 +1,24 @@
 import { and, asc, count, desc, eq, lt, notInArray, sql } from 'drizzle-orm';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import fs from 'fs';
 import { Pool } from 'pg';
 
 import { DatabaseDriver, KeyValueEntry } from './DatabaseDriver';
 import { kvStore, meta, queueEntries, sessions } from './schema.pg';
+
+/**
+ * DATABASE_SSL=true encrypts the connection but, as it always has, accepts any certificate (so self-signed
+ * servers keep working). DATABASE_SSL=verify also checks the certificate, against DATABASE_SSL_CA if given.
+ */
+export function sslOptions(env: NodeJS.ProcessEnv = process.env): { rejectUnauthorized: boolean; ca?: string } | undefined {
+    const mode = (env.DATABASE_SSL ?? '').toLowerCase();
+    if (mode === 'verify') {
+        const ca = env.DATABASE_SSL_CA ? fs.readFileSync(env.DATABASE_SSL_CA, 'utf-8') : undefined;
+        return { rejectUnauthorized: true, ...(ca ? { ca } : {}) };
+    }
+    return mode === 'true' ? { rejectUnauthorized: false } : undefined;
+}
 
 export class PostgresDriver implements DatabaseDriver {
     readonly dialect = 'postgres';
@@ -17,8 +31,7 @@ export class PostgresDriver implements DatabaseDriver {
     }
 
     static async connect(connectionString: string, migrationsFolder: string): Promise<PostgresDriver> {
-        const ssl = process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
-        const driver = new PostgresDriver(new Pool({ connectionString, ssl }));
+        const driver = new PostgresDriver(new Pool({ connectionString, ssl: sslOptions() }));
         await migrate(driver.db, { migrationsFolder });
         return driver;
     }

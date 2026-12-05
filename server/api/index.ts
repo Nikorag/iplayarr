@@ -4,6 +4,7 @@ import { EndpointDirectory, NewzNabEndpointDirectory, SabNZBDEndpointDirectory }
 import configService from '../service/configService';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { ApiError, ApiResponse } from '../types/responses/ApiResponse';
+import { safeEqual } from '../utils/security';
 
 interface ApiRequest {
     apikey: string;
@@ -14,10 +15,10 @@ interface ApiRequest {
 export default defineEventHandler(async (event) => {
     const { apikey: queryKey, mode, t } = getQuery(event) as any as ApiRequest;
     const envKey: string | undefined = await configService.getParameter(IplayarrParameter.API_KEY);
-    if (envKey && envKey == queryKey) {
+    if (envKey && safeEqual(envKey, queryKey)) {
         const endpoint: string | undefined = mode || t;
         const directory: EndpointDirectory = mode ? SabNZBDEndpointDirectory : NewzNabEndpointDirectory;
-        if (endpoint && directory[endpoint]) {
+        if (endpoint && Object.prototype.hasOwnProperty.call(directory, endpoint)) {
             return directory[endpoint](event);
         }
         setResponseStatus(event, 404);

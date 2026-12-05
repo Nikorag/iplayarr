@@ -12,7 +12,12 @@ const mockStorage: Record<string, any> = {};
 jest.mock('../../server/types/QueuedStorage', () => {
   return {
     QueuedStorage: jest.fn().mockImplementation(() => ({
-      getItem: jest.fn(async (key) => mockStorage[key]),
+      update: jest.fn(async function (this: any, key: string, change: (current: any) => any) {
+            const next = await change(await this.getItem(key));
+            await this.setItem(key, next);
+            return next;
+        }),
+        getItem: jest.fn(async (key) => mockStorage[key]),
       setItem: jest.fn(async (key, value) => {
         mockStorage[key] = value;
       }),
@@ -29,6 +34,7 @@ describe('configService', () => {
       delete mockStorage[key];
     }
     jest.clearAllMocks();
+    configService.invalidateCache();
   });
 
   it('returns parameter from stored config', async () => {

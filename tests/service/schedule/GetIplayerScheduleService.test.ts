@@ -30,9 +30,21 @@ describe('GetIplayerScheduleService', () => {
     });
 
     describe('refreshCache', () => {
-        it('spawns a cache refresh process and logs output', async () => {
+        const childExiting = (code: number) => {
             const on = jest.fn();
-            const child = { stdout: { on }, stderr: { on } };
+            return {
+                stdout: { on },
+                stderr: { on },
+                on: jest.fn((event: string, handler: (code: number) => void) => {
+                    if (event === 'close') {
+                        setImmediate(() => handler(code));
+                    }
+                }),
+            };
+        };
+
+        it('spawns a cache refresh process without a shell and waits for it to finish', async () => {
+            const child = childExiting(0);
             (getIplayerExecutableService.getIPlayerExec as jest.Mock).mockResolvedValue({
                 exec: 'get_iplayer',
                 args: ['--type=tv'],
@@ -43,8 +55,19 @@ describe('GetIplayerScheduleService', () => {
 
             await GetIplayerScheduleService.refreshCache();
 
-            expect(spawn).toHaveBeenCalledWith('get_iplayer', ['--type=tv', '--cache-rebuild'], { shell: true });
+            expect(spawn).toHaveBeenCalledWith('get_iplayer', ['--type=tv', '--cache-rebuild']);
             expect(cleanupSpy).toHaveBeenCalled();
+        });
+
+        it('rejects when the cache refresh fails, so it is not reported as a successful refresh', async () => {
+            (getIplayerExecutableService.getIPlayerExec as jest.Mock).mockResolvedValue({
+                exec: 'get_iplayer',
+                args: [],
+            });
+            (spawn as jest.Mock).mockReturnValue(childExiting(2) as any);
+            jest.spyOn(downloadFacade, 'cleanupFailedDownloads').mockResolvedValue();
+
+            await expect(GetIplayerScheduleService.refreshCache()).rejects.toThrow('exited with code 2');
         });
     });
 });

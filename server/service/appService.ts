@@ -25,24 +25,23 @@ const appService = {
     },
 
     removeApp: async (id: string): Promise<boolean> => {
-        let allApps: App[] = await appService.getAllApps();
-        allApps = allApps.filter(({ id: app_id }) => app_id != id);
-        await storage.setItem('apps', allApps);
+        await storage.update<App[]>('apps', (apps) => (apps ?? []).filter(({ id: app_id }) => app_id != id));
         return true;
     },
 
     updateApp: async (form: Partial<App>): Promise<App | undefined> => {
         if (form.id) {
-            let app: App | undefined = await appService.getApp(form.id);
-            if (app) {
-                app = {
-                    ...app,
-                    ...form,
-                };
-                await appService.removeApp(form.id);
-                await appService.addApp(app);
-                return app;
-            }
+            // Replaced in a single step: removing and re-adding left a window where the app didn't exist
+            let updated: App | undefined;
+            await storage.update<App[]>('apps', (apps) => {
+                const existing = (apps ?? []).find(({ id }) => id == form.id);
+                if (!existing) {
+                    return apps ?? [];
+                }
+                updated = { ...existing, ...form } as App;
+                return [...(apps ?? []).filter(({ id }) => id != form.id), updated];
+            });
+            return updated;
         }
         return;
     },
@@ -52,9 +51,7 @@ const appService = {
             const id = v4();
             form.id = id;
         }
-        const allApps: App[] = await appService.getAllApps();
-        allApps.push(form);
-        await storage.setItem('apps', allApps);
+        await storage.update<App[]>('apps', (apps) => [...(apps ?? []), form]);
         return form;
     },
 
@@ -63,11 +60,7 @@ const appService = {
         const features: AppFeature[] = appFeatures[form.type];
 
         for (const feature of features) {
-            try {
-                form = await createUpdateFeature[feature](form, allowCreate);
-            } catch (err) {
-                throw err;
-            }
+            form = await createUpdateFeature[feature](form, allowCreate);
         }
 
         await appService.updateApp(form);

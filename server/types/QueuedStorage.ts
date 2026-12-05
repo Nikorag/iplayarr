@@ -35,6 +35,20 @@ export class QueuedStorage {
         return this.enqueue(async () => (await getDatabase()).kvSet(key, JSON.stringify(value)));
     }
 
+    /**
+     * Reads, changes and writes back one key as a single queued operation, so two updates issued together
+     * can't both start from the same old value and lose one of the changes. Returns the new value.
+     */
+    async update<T>(key: string, change: (current: T | undefined) => T | Promise<T>): Promise<T> {
+        return this.enqueue(async () => {
+            const db = await getDatabase();
+            const raw = await db.kvGet(key);
+            const next = await change(raw ? (JSON.parse(raw) as T) : undefined);
+            await db.kvSet(key, JSON.stringify(next));
+            return next;
+        });
+    }
+
     async removeItem(key: string): Promise<void> {
         return this.enqueue(async () => (await getDatabase()).kvDelete(key));
     }

@@ -43,4 +43,4 @@ export const ChannelSchedule : ChannelDefinition[] = [
         { id: 'p00fzl72', name: 'BBC One Yorkshire' }, // bbcone/programmes/schedules/yorkshire
 ];
 
-// https://www.bbc.co.uk/schedules/p00fzl67/2025/04/27 - Then use JSDOM
+// https://www.bbc.co.uk/schedules/p00fzl67/2025/04/27 - parsed by schedulePageParser

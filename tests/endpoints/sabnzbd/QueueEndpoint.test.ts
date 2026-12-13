@@ -119,6 +119,18 @@ describe('AbstractSabNZBDActionEndpoint', () => {
             });
         });
 
+        it('reports each slot under the category it was added with, or iplayer', async () => {
+            (queueService.getQueue as jest.Mock).mockReturnValue([
+                { status: QueueEntryStatus.QUEUED, pid: 'a', nzbName: 'a', category: 'tv' },
+                { status: QueueEntryStatus.QUEUED, pid: 'b', nzbName: 'b' },
+            ]);
+            (historyService.getHistory as jest.Mock).mockResolvedValue([]);
+
+            const result = await handler(makeEvent({ query: req.query }));
+
+            expect(result.queue.slots.map(({ cat }: { cat: string }) => cat)).toEqual(['tv', 'iplayer']);
+        });
+
         it('should return status IDLE if no items are downloading', async () => {
             const mockQueue = [
                 {

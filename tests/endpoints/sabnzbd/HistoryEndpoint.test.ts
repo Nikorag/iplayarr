@@ -88,6 +88,19 @@ describe('sabnzbdActionEndpoint', () => {
             });
         });
 
+        it('reports each entry under the category it was added with, or iplayer', async () => {
+            (historyService.getHistory as jest.Mock).mockResolvedValue([
+                { pid: 'a', nzbName: 'a', status: QueueEntryStatus.COMPLETE, details: {}, type: VideoType.MOVIE, category: 'movies' },
+                { pid: 'b', nzbName: 'b', status: QueueEntryStatus.COMPLETE, details: {}, type: VideoType.TV },
+            ]);
+            (configService.getParameter as jest.Mock).mockResolvedValueOnce('/complete');
+            (configService.getParameter as jest.Mock).mockResolvedValueOnce('mp4');
+
+            const result = await handler(makeEvent({ query: req.query }));
+
+            expect(result.history.slots.map(({ category }: { category: string }) => category)).toEqual(['movies', 'iplayer']);
+        });
+
         it('reports failed entries to SABnzbd with a Failed status and fail message', async () => {
             (historyService.getHistory as jest.Mock).mockResolvedValue([
                 {

@@ -34,6 +34,12 @@ export interface DatabaseDriver {
     metaGet(key: string): Promise<string | undefined>;
     metaSet(key: string, value: string): Promise<void>;
 
+    /**
+     * The Drizzle instance and the matching table definitions, for features (like the VOD catalogue) that need real
+     * queries rather than key/value storage. Typed loosely because the two dialects' builders are near-identical.
+     */
+    orm(): { db: any; schema: any };
+
     ping(): Promise<void>;
     close(): Promise<void>;
 }

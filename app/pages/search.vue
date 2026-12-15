@@ -48,7 +48,7 @@
                         {{ result.nzbName }}
                     </td>
                     <td @click="download(result)">
-                        {{ formatStorageSize(result.size) }}
+                        {{ result.size ? formatStorageSize(result.size) : '' }}
                     </td>
                     <td @click="download(result)">
                         <span :class="['pill', result.channel.replaceAll(' ', '')]">
@@ -56,7 +56,7 @@
                         </span>
                     </td>
                     <td @click="download(result)">
-                        {{ formatDate(result.pubDate) }}
+                        {{ result.pubDate ? formatDate(result.pubDate) : '' }}
                     </td>
                     <td @click="immediateDownload(result)">
                         <font-awesome-icon
@@ -109,7 +109,7 @@ watch(
             loading.value = true;
             searchResults.value = [];
             searchTerm.value = newSearchTerm;
-            searchResults.value = (await ipFetch(`json-api/search?q=${searchTerm.value}`)).data;
+            searchResults.value = (await ipFetch(`json-api/search?q=${encodeURIComponent(searchTerm.value)}`)).data;
             loading.value = false;
         }
     },
@@ -117,6 +117,10 @@ watch(
 );
 
 const download = async (searchResult) => {
+    if (searchResult.vodItemId) {
+        router.push(`/vod/${searchResult.vodItemId}`);
+        return;
+    }
     router.push({ name: 'download', query: { json: JSON.stringify(searchResult) } });
 };
 

@@ -161,6 +161,70 @@
             </InfoBar>
         </template>
 
+        <legend class="sub">VOD Sources</legend>
+        <SelectInput
+            v-model="config.VOD_DOWNLOAD_MODE"
+            name="VOD Download Mode"
+            tooltip="How downloads from your media sources are handled."
+            :error="validationErrors.config?.VOD_DOWNLOAD_MODE"
+            :options="vodModes"
+        />
+        <InfoBar>
+            <strong>FFmpeg</strong> downloads and saves the original video (stream copy, no re-encoding). It needs ffmpeg and
+            enough disk space. <strong>STRM</strong> creates a tiny <code>.strm</code> file pointing at the provider.
+            Nothing is downloaded, so playback depends on the provider staying available and the link remaining valid.
+        </InfoBar>
+        <TextInput
+            v-if="config.VOD_DOWNLOAD_MODE != 'strm'"
+            v-model="config.FFMPEG_EXEC"
+            name="FFmpeg Executable"
+            tooltip="Path to ffmpeg, or just 'ffmpeg' if it is on the PATH."
+            :error="validationErrors.config?.FFMPEG_EXEC"
+        />
+        <template v-if="config.VOD_DOWNLOAD_MODE == 'strm'">
+            <SelectInput
+                v-model="config.VOD_STRM_URL"
+                name="STRM Link Type"
+                tooltip="Direct links go straight to the provider and contain the provider's credentials. Managed links go through iPlayarr, which finds the provider's current URL when played, so iPlayarr must stay reachable."
+                :error="validationErrors.config?.VOD_STRM_URL"
+                :options="strmUrlModes"
+            />
+            <TextInput
+                v-if="config.VOD_STRM_URL == 'managed'"
+                v-model="config.VOD_PLAYBACK_BASE_URL"
+                name="iPlayarr Address For Players"
+                tooltip="The address your media player uses to reach iPlayarr, e.g. http://192.168.1.10:4404"
+                :error="validationErrors.config?.VOD_PLAYBACK_BASE_URL"
+            />
+        </template>
+        <TextInput
+            v-model="config.VOD_SYNC_SCHEDULE"
+            name="Sync Schedule"
+            tooltip="Cron expression for synchronising source catalogues."
+            :error="validationErrors.config?.VOD_SYNC_SCHEDULE"
+        />
+        <TextInput
+            v-model="config.VOD_SYNC_CONCURRENCY"
+            name="Concurrent Syncs"
+            tooltip="How many sources are synchronised at once (1-8)."
+            type-override="number"
+            :error="validationErrors.config?.VOD_SYNC_CONCURRENCY"
+        />
+        <TextInput
+            v-model="config.VOD_MAX_ITEMS_PER_SOURCE"
+            name="Item Limit Per Source"
+            tooltip="Stop reading a source after this many items (1,000-2,000,000)."
+            type-override="number"
+            :error="validationErrors.config?.VOD_MAX_ITEMS_PER_SOURCE"
+        />
+        <SelectInput
+            v-model="config.VOD_ALLOW_PRIVATE_NETWORKS"
+            name="Allow Private Networks"
+            tooltip="Allow media and redirect URLs on private networks. The address you enter for a source itself is always allowed."
+            :error="validationErrors.config?.VOD_ALLOW_PRIVATE_NETWORKS"
+            :options="trueOrFalse"
+        />
+
         <legend class="sub">Authentication</legend>
         <SelectInput
                 v-model="config.AUTH_TYPE"
@@ -227,6 +291,7 @@
                 </button>
             </div>
         </template>
+        <SourcesManager />
     </div>
     <LoadingIndicator v-if="!loaded && !loadError" />
 </template>
@@ -243,6 +308,7 @@ import InfoBar from '@/components/common/InfoBar.vue';
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue';
 import SettingsPageToolbar from '@/components/common/SettingsPageToolbar.vue';
 import UpdateAppDialog from '@/components/modals/UpdateAppDialog.vue';
+import SourcesManager from '@/components/vod/SourcesManager.vue';
 import dialogService from '@/lib/dialogService';
 import { ipFetch } from '@/lib/ipFetch';
 import toastService from '@/lib/toastService';
@@ -277,6 +343,16 @@ const liveTvModes = ref([
 const basePath = getBasePath();
 
 const liveTvUrl = (file) => `${window.location.origin}${getBasePath()}/tv/${config.value.API_KEY}/${file}`;
+
+const vodModes = ref([
+    { key: 'ffmpeg', value: 'FFmpeg (download the video)' },
+    { key: 'strm', value: 'STRM (create a link file)' },
+]);
+
+const strmUrlModes = ref([
+    { key: 'direct', value: 'Direct (to the provider)' },
+    { key: 'managed', value: 'Managed (via iPlayarr)' },
+]);
 
 const authTypes = ref([
     { key: 'form', value: 'Form' },
@@ -376,6 +452,10 @@ onMounted(async () => {
     window.addEventListener('keydown', onKeydown);
 
     await loadSettings();
+    if (window.location.hash === '#media-sources') {
+        await nextTick();
+        document.getElementById('media-sources')?.scrollIntoView();
+    }
 
     oidcChannel = new BroadcastChannel('oidc-test');
     oidcChannel.onmessage = (event) => {

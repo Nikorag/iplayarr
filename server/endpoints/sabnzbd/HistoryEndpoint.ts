@@ -33,7 +33,7 @@ const actionDirectory: EndpointDirectory = {
     _default: async () => {
         let history: QueueEntry[] = await historyService.getHistory();
         history = history.filter(
-            ({ status }) => status != QueueEntryStatus.FORWARDED && status != QueueEntryStatus.CANCELLED && status != QueueEntryStatus.REMOVED
+            ({ status, vod }) => (!vod || vod.arr) && status != QueueEntryStatus.FORWARDED && status != QueueEntryStatus.CANCELLED && status != QueueEntryStatus.REMOVED
         );
         const completeDir: string = (await configService.getParameter(IplayarrParameter.COMPLETE_DIR)) as string;
 
@@ -52,18 +52,20 @@ const actionDirectory: EndpointDirectory = {
 function createHistoryEntry(completeDir: string, item: QueueEntry, outputFormat: string): SABNZBDHistoryEntryResponse {
     const failed = item.status == QueueEntryStatus.FAILED;
     const sizeMB = (item.details?.size as number) ?? 0;
+    // A VOD download knows the container it really ended up with (mp4 or mkv), whatever OUTPUT_FORMAT says
+    const file = item.vod?.output ? `${completeDir}/${item.vod.output}` : `${completeDir}/${item.nzbName}.${outputFormat}`;
     return {
         ...historyEntrySkeleton,
         ...(failed ? { status: HistoryStatus.FAILED, fail_message: item.failMessage ?? 'Download failed' } : {}),
         duplicate_key: item.pid,
         size: formatBytes(sizeMB * sizeFactor),
         nzb_name: `${item.nzbName}.nzb`,
-        storage: `${completeDir}/${item.nzbName}.${outputFormat}`,
+        storage: file,
         completed: failed ? 0 : sizeMB * sizeFactor,
         downloaded: failed ? 0 : sizeMB * sizeFactor,
         nzo_id: item.pid,
-        path: `${completeDir}/${item.nzbName}.${outputFormat}`,
-        name: `${item.nzbName}.${outputFormat}`,
+        path: file,
+        name: file.split('/').pop(),
         url: `${item.nzbName}.nzb`,
         bytes: sizeMB * sizeFactor,
     } as SABNZBDHistoryEntryResponse;

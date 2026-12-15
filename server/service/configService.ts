@@ -79,6 +79,13 @@ const configService = {
         AUTH_TYPE: 'form',
         LIVE_TV_ENABLED: 'false',
         LIVE_TV_MODE: 'redirect',
+        VOD_DOWNLOAD_MODE: 'ffmpeg',
+        VOD_STRM_URL: 'direct',
+        FFMPEG_EXEC: 'ffmpeg',
+        VOD_SYNC_SCHEDULE: '0 */6 * * *',
+        VOD_SYNC_CONCURRENCY: '2',
+        VOD_MAX_ITEMS_PER_SOURCE: '250000',
+        VOD_ALLOW_PRIVATE_NETWORKS: 'false',
     } as ConfigMap,
 
     getParameter: async (parameter: IplayarrParameter): Promise<string | undefined> => {

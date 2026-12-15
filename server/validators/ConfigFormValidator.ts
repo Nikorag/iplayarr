@@ -1,4 +1,6 @@
+import { spawn } from 'child_process';
 import Handlebars from 'handlebars';
+import cron from 'node-cron';
 
 import nzbFacade from '../facade/nzbFacade';
 import { FilenameTemplateContext } from '../types/FilenameTemplateContext';
@@ -62,6 +64,7 @@ export class ConfigFormValidator extends Validator {
         if (input.LIVE_TV_MODE && !['redirect', 'proxy'].includes(input.LIVE_TV_MODE)) {
             validatorError['LIVE_TV_MODE'] = 'Live TV mode must be redirect or proxy';
         }
+        Object.assign(validatorError, await this.validateVod(input));
         if (input.AUTH_TYPE === 'oidc') {
             if (!input.OIDC_CONFIG_URL) {
                 validatorError['OIDC_CONFIG_URL'] = 'Please provide a valid OIDC configuration URL';
@@ -80,6 +83,70 @@ export class ConfigFormValidator extends Validator {
             }
         }
         return validatorError;
+    }
+
+    async validateVod(input: any): Promise<{ [key: string]: string }> {
+        const errors: { [key: string]: string } = {};
+        const present = (value: unknown) => value !== undefined && value !== null && value !== '';
+        const integerBetween = (value: unknown, min: number, max: number) =>
+            Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
+
+        if (present(input.VOD_DOWNLOAD_MODE) && !['ffmpeg', 'strm'].includes(input.VOD_DOWNLOAD_MODE)) {
+            errors['VOD_DOWNLOAD_MODE'] = 'Download mode must be FFmpeg or STRM';
+        }
+        if (present(input.VOD_STRM_URL) && !['direct', 'managed'].includes(input.VOD_STRM_URL)) {
+            errors['VOD_STRM_URL'] = 'STRM links must be direct or managed';
+        }
+        if (present(input.VOD_PLAYBACK_BASE_URL)) {
+            try {
+                const url = new URL(input.VOD_PLAYBACK_BASE_URL);
+                if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
+            } catch {
+                errors['VOD_PLAYBACK_BASE_URL'] = 'Please provide a valid http(s) address, for example http://192.168.1.10:4404';
+            }
+        } else if (input.VOD_STRM_URL === 'managed' && input.VOD_DOWNLOAD_MODE === 'strm') {
+            errors['VOD_PLAYBACK_BASE_URL'] = 'Managed STRM links need the address that your media player can reach iPlayarr on';
+        }
+        if (present(input.VOD_SYNC_SCHEDULE) && !cron.validate(String(input.VOD_SYNC_SCHEDULE))) {
+            errors['VOD_SYNC_SCHEDULE'] = 'Please provide a valid cron expression';
+        }
+        if (present(input.VOD_SYNC_CONCURRENCY) && !integerBetween(input.VOD_SYNC_CONCURRENCY, 1, 8)) {
+            errors['VOD_SYNC_CONCURRENCY'] = 'Concurrent syncs must be a whole number from 1 to 8';
+        }
+        if (present(input.VOD_MAX_ITEMS_PER_SOURCE) && !integerBetween(input.VOD_MAX_ITEMS_PER_SOURCE, 1000, 2000000)) {
+            errors['VOD_MAX_ITEMS_PER_SOURCE'] = 'Item limit must be a whole number from 1,000 to 2,000,000';
+        }
+        if (present(input.FFMPEG_EXEC)) {
+            // A single executable path, never a command line
+            if (/[\r\n\0]/.test(input.FFMPEG_EXEC)) {
+                errors['FFMPEG_EXEC'] = 'Please provide just the path to the ffmpeg executable';
+            } else if (input.VOD_DOWNLOAD_MODE !== 'strm' && !(await this.ffmpegRuns(input.FFMPEG_EXEC))) {
+                errors['FFMPEG_EXEC'] = `Could not run '${input.FFMPEG_EXEC}'. Check that ffmpeg is installed and the path is right`;
+            }
+        }
+        return errors;
+    }
+
+    ffmpegRuns(executable: string): Promise<boolean> {
+        return new Promise((resolve) => {
+            try {
+                const child = spawn(executable, ['-version'], { stdio: 'ignore' });
+                const timer = setTimeout(() => {
+                    child.kill('SIGKILL');
+                    resolve(false);
+                }, 5000);
+                child.on('error', () => {
+                    clearTimeout(timer);
+                    resolve(false);
+                });
+                child.on('close', (code) => {
+                    clearTimeout(timer);
+                    resolve(code === 0);
+                });
+            } catch {
+                resolve(false);
+            }
+        });
     }
 
     compilesSuccessfully(template: string): boolean {

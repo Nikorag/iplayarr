@@ -1,6 +1,7 @@
 <template>
     <SettingsPageToolbar :icons="['download']" @download="download" />
     <MediaInfoHero
+        v-if="!searchResult.vodItemId"
         :pid="searchResult.pid"
         :type="searchResult.type"
         :title="`${searchResult.title}${searchResult.series && searchResult.episode ? ` - Series ${searchResult.series}, Episode ${searchResult.episode}` : ''}`"
@@ -32,14 +33,20 @@ const searchResult = ref({});
 watch(
     () => route.query.json,
     async (newJson) => {
-        searchResult.value = JSON.parse(newJson);
+        const parsed = JSON.parse(newJson);
+        // A media source result has no BBC metadata to show: its own page is where the source is chosen
+        if (parsed.vodItemId) {
+            router.replace(`/vod/${parsed.vodItemId}`);
+            return;
+        }
+        searchResult.value = parsed;
     },
     { immediate: true }
 );
 
 const download = async () => {
     const response = await ipFetch(
-        `json-api/download?pid=${searchResult.value.pid}&nzbName=${searchResult.value.nzbName}&type=${searchResult.value.type}`
+        `json-api/download?pid=${searchResult.value.pid}&nzbName=${encodeURIComponent(searchResult.value.nzbName)}&type=${searchResult.value.type}`
     );
     if (response.ok) {
         router.push('/queue');

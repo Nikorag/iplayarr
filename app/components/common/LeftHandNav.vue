@@ -1,6 +1,7 @@
 <template>
     <div ref="lhn" class="LeftHandNav">
         <ul>
+            <LeftHandNavLink label="Discover" icon="film" path="/vod" @option-clicked="closeLHN" />
             <LeftHandNavLink label="Queue" icon="tasks" path="/queue" @option-clicked="closeLHN" />
             <LeftHandNavLink label="Logs" icon="history" path="/logs" @option-clicked="closeLHN" />
             <LeftHandNavLink label="Apps" icon="laptop-code" path="/apps" @option-clicked="closeLHN" />

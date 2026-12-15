@@ -5,6 +5,7 @@ import fs from 'fs';
 import { Pool } from 'pg';
 
 import { DatabaseDriver, KeyValueEntry } from './DatabaseDriver';
+import * as schema from './schema.pg';
 import { kvStore, meta, queueEntries, sessions } from './schema.pg';
 
 /**
@@ -155,6 +156,10 @@ export class PostgresDriver implements DatabaseDriver {
 
     async metaSet(key: string, value: string): Promise<void> {
         await this.db.insert(meta).values({ key, value }).onConflictDoUpdate({ target: meta.key, set: { value } });
+    }
+
+    orm() {
+        return { db: this.db as any, schema };
     }
 
     async ping(): Promise<void> {

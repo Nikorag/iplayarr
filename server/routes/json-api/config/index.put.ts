@@ -1,6 +1,7 @@
 import { defineEventHandler, readBody, setResponseStatus } from 'h3';
 
 import configService from '../../../service/configService';
+import taskService from '../../../service/taskService';
 import { IplayarrParameter } from '../../../types/IplayarrParameters';
 import { ApiError, ApiResponse } from '../../../types/responses/ApiResponse';
 import { comparePassword, hashPassword, isLegacyMD5Hash, md5 } from '../../../utils/Utils';
@@ -47,6 +48,9 @@ export default defineEventHandler(async (event) => {
         } else {
             await configService.setParameter(key as IplayarrParameter, val);
         }
+    }
+    if (Object.prototype.hasOwnProperty.call(body, IplayarrParameter.VOD_SYNC_SCHEDULE)) {
+        await taskService.scheduleVodSync();
     }
     return body;
 });

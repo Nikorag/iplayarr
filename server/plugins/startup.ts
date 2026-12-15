@@ -6,6 +6,7 @@ import configService from '../service/configService';
 import loggingService from '../service/loggingService';
 import StatisticsService from '../service/stats/StatisticsService';
 import taskService from '../service/taskService';
+import sourceService from '../service/vod/sourceService';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 
 // A fresh install can be logged in to with admin/admin until the password is changed, so keep saying so
@@ -28,9 +29,11 @@ const start = async () => {
     await configService.ensureApiKey();
     await warnAboutDefaultPassword();
 
+    await sourceService.recoverInterrupted().catch((error) => loggingService.error(`Could not reset VOD sync state: ${error?.message ?? error}`));
     sessionService.startPurging();
     StatisticsService.setUptime();
     taskService.init();
+    await taskService.scheduleVodSync().catch((error) => loggingService.error(`Could not schedule VOD sync: ${error?.message ?? error}`));
     loggingService.log('iPlayarr started');
 };
 

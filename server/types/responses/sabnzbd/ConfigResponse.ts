@@ -39,6 +39,16 @@ export const configSkeleton: Partial<SabNZBDConfigResponse> = {
             newzbin: '',
             priority: -100,
         },
+        // Sonarr's and Radarr's own default categories, so each can be given its own and see only its downloads
+        ...['tv', 'movies'].map((name, index) => ({
+            name,
+            order: index + 2,
+            pp: '',
+            script: 'Default',
+            dir: '',
+            newzbin: '',
+            priority: -100,
+        })),
     ],
     servers: [],
 };

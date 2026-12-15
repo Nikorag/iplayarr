@@ -12,5 +12,7 @@ export interface QueueEntry {
     nzbName: string;
     type: VideoType;
     appId?: string;
+    /** The SABnzbd category the download was added with, reported back so Sonarr and Radarr each see only their own. */
+    category?: string;
     failMessage?: string;
 }

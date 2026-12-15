@@ -66,6 +66,7 @@ function createHistoryEntry(completeDir: string, item: QueueEntry, outputFormat:
         name: `${item.nzbName}.${outputFormat}`,
         url: `${item.nzbName}.nzb`,
         bytes: sizeMB * sizeFactor,
+        ...(item.category ? { category: item.category } : {}),
     } as SABNZBDHistoryEntryResponse;
 }
 

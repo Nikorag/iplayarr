@@ -54,7 +54,7 @@ async function startQueuedDownloads(): Promise<void> {
 
 const queueService = {
     /** Returns false (and queues nothing) if the pid is not a valid one or is already in the queue. */
-    addToQueue: (pid: string, nzbName: string, type: VideoType, appId?: string): boolean => {
+    addToQueue: (pid: string, nzbName: string, type: VideoType, appId?: string, category?: string): boolean => {
         if (!isValidPid(pid)) {
             loggingService.error(`Refusing to queue '${nzbName}': '${pid}' is not a valid programme id`);
             return false;
@@ -70,6 +70,7 @@ const queueService = {
             details: {},
             type,
             appId,
+            category,
         };
         queue.push(queueEntry);
         queueService.moveQueue();

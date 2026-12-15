@@ -37,7 +37,15 @@ describe('AddFileEndpoint', () => {
 
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ status: true, nzo_ids: ['m001abcd'] });
-        expect(queueService.addToQueue).toHaveBeenCalledWith('m001abcd', 'Test.Show', 'tv', 'app1');
+        expect(queueService.addToQueue).toHaveBeenCalledWith('m001abcd', 'Test.Show', 'tv', 'app1', undefined);
+    });
+
+    it('keeps the category the download was added with, ignoring the default one', async () => {
+        await request(app).post('/?cat=tv').attach('name', Buffer.from(iplayarrNzb), 'Test.Show.nzb');
+        expect(queueService.addToQueue).toHaveBeenLastCalledWith('m001abcd', 'Test.Show', 'tv', 'app1', 'tv');
+
+        await request(app).post('/?cat=*').attach('name', Buffer.from(iplayarrNzb), 'Test.Show.nzb');
+        expect(queueService.addToQueue).toHaveBeenLastCalledWith('m001abcd', 'Test.Show', 'tv', 'app1', undefined);
     });
 
     it('forwards a real NZB to the first working NZB app, passing the upload through', async () => {

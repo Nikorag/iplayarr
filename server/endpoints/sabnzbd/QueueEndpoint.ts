@@ -67,6 +67,7 @@ function convertEntries(slot: QueueEntry, index: number): SabNZBQueueEntry {
         timeleft: slot.details?.eta || '00:00:00',
         percentage: slot.details?.progress ? Math.trunc(slot.details.progress) : 0,
         nzo_id: slot.pid,
+        ...(slot.category ? { cat: slot.category } : {}),
     } as SabNZBQueueEntry;
 }
 

@@ -61,7 +61,7 @@ const vodDownloadService = {
         const pid = queuePidFor(sourceItemId, episodeId);
         const job: VodJob = { itemId: target.row.itemId, sourceItemId, episodeId, mode };
         const type = target.row.mediaType === 'movie' ? VideoType.MOVIE : VideoType.TV;
-        if (!queueService.addToQueue(pid, name, type, undefined, job)) {
+        if (!queueService.addToQueue(pid, name, type, undefined, undefined, job)) {
             throw new VodRequestError('That item is already in the download queue', 409);
         }
         return { pid, mode, name };
@@ -71,14 +71,14 @@ const vodDownloadService = {
      * A grab from Sonarr/Radarr (their NZB names a "vod-" pid). Always FFmpeg, whatever the global mode, because they
      * can only import real media files. Returns false if the item can't be queued, so the grab is reported as failed.
      */
-    async enqueueFromArr(pid: string, nzbName: string, type: VideoType, appId?: string): Promise<boolean> {
+    async enqueueFromArr(pid: string, nzbName: string, type: VideoType, appId?: string, category?: string): Promise<boolean> {
         const ids = await vodArrService.resolvePid(pid);
         if (!ids) return false;
         const target = await catalogueService.getPlayTarget(ids.sourceItemId, ids.episodeId).catch(() => undefined);
         if (!target || !target.source.enabled || !target.available) return false;
         const job: VodJob = { itemId: target.row.itemId, sourceItemId: ids.sourceItemId, episodeId: ids.episodeId, mode: 'ffmpeg', arr: true };
         // Already queued counts as success: the grab is being handled
-        queueService.addToQueue(pid, nzbName, type, appId, job);
+        queueService.addToQueue(pid, nzbName, type, appId, category, job);
         return true;
     },
 

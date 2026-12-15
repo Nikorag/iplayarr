@@ -1,4 +1,4 @@
-import { H3Event, readMultipartFormData, setResponseStatus } from 'h3';
+import { getQuery, H3Event, readMultipartFormData, setResponseStatus } from 'h3';
 import { Parser } from 'xml2js';
 
 import nzbFacade from '../../facade/nzbFacade';
@@ -55,16 +55,20 @@ export default async (event: H3Event) => {
         return forward(event, files, foreign.kind === 'foreign' ? foreign.nzbName : undefined);
     }
 
+    // SABnzbd's addfile takes the category as `cat`; '*' (or none) means the default
+    const { cat } = getQuery(event);
+    const category = typeof cat === 'string' && cat.trim() !== '' && cat.trim() !== '*' ? cat.trim() : undefined;
+
     const pids: string[] = [];
     for (const nzb of parsed) {
         if (nzb.kind === 'iplayarr') {
             const { pid, nzbName, type, appId } = nzb.details;
             if (isVodPid(pid)) {
-                if (!(await vodDownloadService.enqueueFromArr(pid, nzbName, type, appId))) {
+                if (!(await vodDownloadService.enqueueFromArr(pid, nzbName, type, appId, category))) {
                     return fail(event, 404, `'${nzbName}' is no longer available from its VOD source`);
                 }
             } else {
-                queueService.addToQueue(pid, nzbName, type, appId);
+                queueService.addToQueue(pid, nzbName, type, appId, category);
             }
             pids.push(pid);
         }

@@ -87,6 +87,7 @@ const configService = {
         VOD_SYNC_CONCURRENCY: '2',
         VOD_MAX_ITEMS_PER_SOURCE: '250000',
         VOD_ALLOW_PRIVATE_NETWORKS: 'false',
+        VOD_DEFAULT_QUALITY: '1080p',
     } as ConfigMap,
 
     getParameter: async (parameter: IplayarrParameter): Promise<string | undefined> => {

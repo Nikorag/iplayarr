@@ -1,8 +1,10 @@
 import { and, eq } from 'drizzle-orm';
 
 import { getDatabase } from '../../db/database';
+import { IplayarrParameter } from '../../types/IplayarrParameters';
 import { IPlayerSearchResult, VideoType } from '../../types/IPlayerSearchResult';
 import { cleanTitle, normaliseTitle, parseEpisodeTitle } from '../../utils/vodTitles';
+import configService from '../configService';
 import catalogueService from './catalogueService';
 import { isVodEnabled } from './vodFeature';
 import { sanitiseSegment } from './vodNaming';
@@ -63,6 +65,7 @@ const vodArrService = {
         const wantsTv = season != null || input.explodeSeries === true || (input.cat?.length ? input.cat.every((c) => c.startsWith('5')) : false);
         const wantsMovie = season == null && !(input.cat?.length && input.cat.every((c) => c.startsWith('5')));
 
+        const defaultQuality = await configService.getParameter(IplayarrParameter.VOD_DEFAULT_QUALITY);
         const results: IPlayerSearchResult[] = [];
         const add = (r: Omit<IPlayerSearchResult, 'number' | 'request'>) =>
             results.push({ number: results.length, request: { term: rawQ, line: '' }, ...r });
@@ -75,7 +78,7 @@ const vodArrService = {
             for (const item of found.items.filter((i) => year == null || i.year == null || i.year === year).slice(0, 10)) {
                 const preferred = item.sources.find((s) => s.sourceItemId === item.preferredSourceItemId);
                 if (!preferred) continue;
-                const quality = await qualityOf(preferred.sourceItemId);
+                const quality = (await qualityOf(preferred.sourceItemId)) ?? defaultQuality;
                 const nzbName = releaseName(item.title, item.year, quality);
                 add({ pid: `${VOD_PID_PREFIX}${preferred.sourceItemId}`, title: item.title, nzbName, type: VideoType.MOVIE, channel: preferred.sourceName, vodItemId: item.id });
             }
@@ -89,7 +92,7 @@ const vodArrService = {
             const series = (exact.length ? exact : found.items.filter((i) => normaliseTitle(i.title).startsWith(norm))).slice(0, MAX_SERIES_EXPANDED);
             for (const item of series) {
                 if (!item.preferredSourceItemId) continue;
-                const quality = await qualityOf(item.preferredSourceItemId);
+                const quality = (await qualityOf(item.preferredSourceItemId)) ?? defaultQuality;
                 const episodes = await catalogueService.getEpisodes(item.preferredSourceItemId);
                 const source = item.sources.find((s) => s.sourceItemId === item.preferredSourceItemId);
                 for (const episode of episodes.filter((e) => season == null || (e.season === season && (ep == null || e.episode === ep)))) {

@@ -97,6 +97,9 @@ export class ConfigFormValidator extends Validator {
         if (present(input.VOD_DOWNLOAD_MODE) && !['ffmpeg', 'strm'].includes(input.VOD_DOWNLOAD_MODE)) {
             errors['VOD_DOWNLOAD_MODE'] = 'Download mode must be FFmpeg or STRM';
         }
+        if (present(input.VOD_DEFAULT_QUALITY) && !['2160p', '1080p', '720p', '480p'].includes(input.VOD_DEFAULT_QUALITY)) {
+            errors['VOD_DEFAULT_QUALITY'] = 'Default quality must be 2160p, 1080p, 720p or 480p';
+        }
         if (present(input.VOD_STRM_URL) && !['direct', 'managed'].includes(input.VOD_STRM_URL)) {
             errors['VOD_STRM_URL'] = 'STRM links must be direct or managed';
         }

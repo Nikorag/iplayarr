@@ -52,7 +52,7 @@ const props = defineProps({
 
 const filteredQueue = computed(() => {
     if (props.filter === 'In Progress') return props.queue.filter(({ status }) => status === 'Downloading');
-    if (props.filter === 'Queued') return props.queue.filter(({ status }) => status === 'Queued');
+    if (props.filter === 'Queued') return props.queue.filter(({ status }) => status === 'Queued' || status === 'Paused');
     if (props.filter === 'Complete') return [];
     return props.queue;
 });

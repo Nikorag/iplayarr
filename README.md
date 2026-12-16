@@ -245,6 +245,20 @@ If downloads finish but Sonarr or Radarr can't import them (they sit in the comp
 To access the web frontend, visit `http://Your_Docker_Host:4404`.
 From here, you can manage settings, view logs, and monitor downloads.
 
+### Pausing downloads
+
+On the **Queue** page, **Pause Queue** stops new downloads from starting, and the pause button on a waiting download holds just that one (it shows as *Paused* until resumed). The same works over the SABnzbd API, which Sonarr and Radarr can't send themselves:
+
+```sh
+curl 'http://localhost:4404/api?mode=pause&apikey=YOUR_API_KEY'
+curl 'http://localhost:4404/api?mode=resume&apikey=YOUR_API_KEY'
+# One or more downloads, by nzo_id (comma separated)
+curl 'http://localhost:4404/api?mode=queue&name=pause&value=ID1,ID2&apikey=YOUR_API_KEY'
+curl 'http://localhost:4404/api?mode=queue&name=resume&value=ID1&apikey=YOUR_API_KEY'
+```
+
+Downloads that have already started carry on and finish: pausing only holds what is waiting. The queue is kept in memory, so a restart clears paused items along with everything else waiting.
+
 ### Diagnostics
 
 The **Diagnostics** page runs a set of health checks and shows what needs attention: database connectivity, whether the BBC iPlayer API is reachable, the installed `get_iplayer` version (and whether a newer release exists), `yt-dlp` and `ffmpeg` when your settings need them, free space and write access on the download and complete directories, and the outcome of the last search, download and index refresh. The same report is available as JSON at `/json-api/diagnostics` for logged in users.

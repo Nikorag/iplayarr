@@ -52,6 +52,13 @@
         <td data-title="Speed">{{ item.details.speed || '' }} {{ item.details.speed != '' ? 'Mb/s' : '' }}</td>
         <td class="actionCol" data-title="Action">
             <span>
+                <font-awesome-icon
+                    v-if="item.status == 'Queued' || item.status == 'Paused'"
+                    class="clickable pause-toggle"
+                    :icon="['fas', item.status == 'Paused' ? 'play' : 'pause']"
+                    :title="item.status == 'Paused' ? 'Resume' : 'Pause'"
+                    @click="togglePause(item)"
+                />
                 <font-awesome-icon class="clickable" :icon="['fas', getDeleteIcon(item)]" @click="deleteRow(item)" />
             </span>
         </td>
@@ -90,6 +97,8 @@ const cancel = async (pid) => {
         ipFetch(`json-api/queue/queue?pid=${pid}`, 'DELETE');
     }
 };
+
+const togglePause = ({ pid, status }) => ipFetch(`json-api/queue/${status == 'Paused' ? 'resume' : 'pause'}?pid=${pid}`, 'PUT');
 
 const deleteRow = async ({ pid, status }) => {
     if (status == 'Complete' || status == 'Forwarded' || status == 'Cancelled' || status == 'Removed' || status == 'Failed') {
@@ -135,6 +144,9 @@ const getDeleteIcon = ({ status }) => {
 }
 .fail {
     color: @error-color;
+}
+.pause-toggle {
+    margin-right: 8px;
 }
 .vod-mode {
     margin-left: 4px;

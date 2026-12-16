@@ -30,6 +30,10 @@ const actionDirectory: EndpointDirectory = {
         return { status: false } as TrueFalseResponse;
     },
 
+    // Pauses (or resumes) the one download named in `value`, or several separated by commas
+    pause: async (event: H3Event) => ({ status: changeItems(event, queueService.pauseItem) } as TrueFalseResponse),
+    resume: async (event: H3Event) => ({ status: changeItems(event, queueService.resumeItem) } as TrueFalseResponse),
+
     _default: async () => {
         // VOD downloads started from the web UI are not Sonarr/Radarr grabs, so only grabs made by them are shown
         const queue: QueueEntry[] = queueService.getQueue().filter(({ vod }) => !vod || vod.arr);
@@ -42,7 +46,9 @@ const actionDirectory: EndpointDirectory = {
 
         const queueResponse: SabNZBDQueueResponse = {
             ...queueSkeleton,
-            status: downloadQueue.length > 0 ? QueueStatus.DOWNLOADING : QueueStatus.IDLE,
+            status: queueService.isPaused() ? QueueStatus.PAUSED : downloadQueue.length > 0 ? QueueStatus.DOWNLOADING : QueueStatus.IDLE,
+            paused: queueService.isPaused(),
+            paused_all: queueService.isPaused(),
             noofslots_total: queue.length,
             noofslots: queue.length,
             finish: iplayerComplete.length,
@@ -55,6 +61,14 @@ const actionDirectory: EndpointDirectory = {
         return { queue: queueResponse };
     },
 };
+
+function changeItems(event: H3Event, change: (pid: string) => boolean): boolean {
+    const { value } = getQuery(event) as ActionQueryString;
+    const pids = (value ?? '').split(',').map((pid) => pid.trim()).filter(Boolean);
+    // Every one is tried, whatever happens to the others
+    const results = pids.map((pid) => change(pid));
+    return results.length > 0 && results.every(Boolean);
+}
 
 function convertEntries(slot: QueueEntry, index: number): SabNZBQueueEntry {
     return {

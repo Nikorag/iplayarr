@@ -39,6 +39,22 @@ export function buildFfmpegArgs(job: FfmpegJob): string[] {
     ];
 }
 
+/** Joins downloaded MPEG-TS segments (named in a concat list) into the output container, copying the streams. No network. */
+export function buildRemuxArgs(job: { listFile: string; outputFile: string; format: string; subtitles?: boolean }): string[] {
+    return [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-nostats',
+        // Local files only: the list is written by iPlayarr and names nothing but its own segments
+        '-protocol_whitelist', 'file,crypto',
+        // Streams in MPEG-TS can need more than the default look at the start to learn their parameters
+        '-probesize', '50M', '-analyzeduration', '30M',
+        '-f', 'concat', '-safe', '1', '-i', job.listFile,
+        '-map', '0:v?', '-map', '0:a?', ...(job.subtitles ? ['-map', '0:s?'] : []),
+        '-c', 'copy',
+        '-f', job.format,
+        '-y', job.outputFile,
+    ];
+}
+
 export class ProgressTracker {
     private values: Record<string, string> = {};
     private lastBytes = 0;
@@ -93,7 +109,7 @@ export class ProgressTracker {
     }
 }
 
-const formatEta = (seconds: number): string => {
+export const formatEta = (seconds: number): string => {
     if (!Number.isFinite(seconds) || seconds < 0) return '';
     const total = Math.round(seconds);
     return [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60].map((n) => String(n).padStart(2, '0')).join(':');
@@ -119,4 +135,9 @@ export function classifyFfmpegError(stderr: string, secrets: (string | undefined
 /** Starts ffmpeg; the caller wires up output and completion */
 export function spawnFfmpeg(job: FfmpegJob): ChildProcess {
     return spawn(job.executable, buildFfmpegArgs(job), { stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+/** Starts ffmpeg with ready-made arguments */
+export function spawnFfmpegWith(executable: string, args: string[]): ChildProcess {
+    return spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 }

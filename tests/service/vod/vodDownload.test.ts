@@ -12,7 +12,7 @@ import vodDownloadService from '../../../server/service/vod/vodDownloadService';
 import { IplayarrParameter } from '../../../server/types/IplayarrParameters';
 import { QueueEntryStatus } from '../../../server/types/responses/sabnzbd/QueueResponse';
 import { closeDb, freshDb } from '../../helpers/vodDb';
-import { ffmpegAvailable, Fixture, makeSampleMp4, serveBytes, startServer } from '../../helpers/vodServer';
+import { ffmpegAvailable, Fixture, makeSampleHls, makeSampleMp4, serveBytes, startServer } from '../../helpers/vodServer';
 
 jest.mock('../../../server/db/database', () => ({
     getDatabase: () => Promise.resolve(jest.requireActual('../../helpers/vodDb').currentDb()),
@@ -28,6 +28,7 @@ let download: string;
 let mode: 'ok' | 'expired-first' = 'ok';
 let sourceItemId: string;
 let generation = 0;
+let hls: ReturnType<typeof makeSampleHls>;
 
 const waitForQueueToEmpty = async () => {
     for (let i = 0; i < 300; i++) {
@@ -41,6 +42,7 @@ const walk = (dir: string): string[] =>
 
 beforeAll(async () => {
     sample = hasFfmpeg ? makeSampleMp4() : Buffer.alloc(1000, 1);
+    hls = hasFfmpeg ? makeSampleHls() : { playlist: '', segments: {} };
     server = await startServer((req, res) => {
         const url = new URL(req.url!, 'http://x');
         if (url.pathname === '/list.m3u') {
@@ -55,6 +57,8 @@ beforeAll(async () => {
             res.setHeader('Location', `/generated/${++generation}.mp4`);
             return void res.end();
         }
+        if (url.pathname === '/hls/index.m3u8') return serveBytes(req, res, Buffer.from(hls.playlist), 'application/vnd.apple.mpegurl');
+        if (url.pathname.startsWith('/hls/part')) return serveBytes(req, res, hls.segments[url.pathname.slice(5)], 'video/mp2t');
         if (url.pathname.startsWith('/generated/')) {
             // The first generated URL answers the one byte probe, then "expires" before ffmpeg can use it
             if (mode === 'expired-first' && url.pathname === '/generated/1.mp4' && req.headers.range !== 'bytes=0-0') {
@@ -164,6 +168,56 @@ describe('STRM mode', () => {
         expect(entry.status).toBe(QueueEntryStatus.COMPLETE);
         expect(server.hits.some((h) => h.method === 'GET' && h.url.startsWith('/generated/') && h.headers.range)).toBe(true);
         expect(server.hits.map((h) => h.method)).not.toContain('HEAD');
+    });
+
+    describe('plain HLS', () => {
+        const useHls = async () => {
+            const { db, schema } = jest.requireActual('../../helpers/vodDb').currentDb().orm();
+            await db.update(schema.vodSourceItems).set({ locator: JSON.stringify({ url: `${server.origin}/hls/index.m3u8` }) });
+        };
+        const segmentHits = () => server.hits.filter((h) => h.url.startsWith('/hls/part')).map((h) => h.url.slice(5));
+
+        it('downloads segment by segment and joins them into one file', async () => {
+            await useHls();
+            await vodDownloadService.enqueue(sourceItemId);
+            await waitForQueueToEmpty();
+            const files = walk(complete);
+            expect(files).toEqual([path.join(complete, 'Movies', 'My.Film.2020', 'My.Film.2020.mkv')]);
+            expect(fs.statSync(files[0]).size).toBeGreaterThan(1000);
+            expect(new Set(segmentHits())).toEqual(new Set(Object.keys(hls.segments)));
+            expect(walk(download)).toEqual([]);
+            expect((await historyService.getHistory())[0].status).toBe(QueueEntryStatus.COMPLETE);
+        });
+
+        it('carries on from segments an earlier run left behind', async () => {
+            await useHls();
+            const pid = `vod-${sourceItemId}`;
+            const names = Object.keys(hls.segments).sort();
+            const durations = [...hls.playlist.matchAll(/#EXTINF:([\d.]+)/g)].map((m) => parseFloat(m[1]));
+            const left = path.join(download, pid);
+            fs.mkdirSync(left, { recursive: true });
+            fs.writeFileSync(path.join(left, 'stream.json'), JSON.stringify({ count: names.length, secs: Math.round(durations.reduce((a, b) => a + b, 0)) }));
+            fs.writeFileSync(path.join(left, 'seg-000000.ts'), hls.segments[names[0]]);
+            fs.writeFileSync(path.join(left, 'seg-000001.ts'), hls.segments[names[1]]);
+
+            await vodDownloadService.enqueue(sourceItemId);
+            await waitForQueueToEmpty();
+            expect(walk(complete)).toHaveLength(1);
+            expect(segmentHits().sort()).toEqual(names.slice(2));
+        });
+
+        it('throws away leftovers that belong to a different stream', async () => {
+            await useHls();
+            const left = path.join(download, `vod-${sourceItemId}`);
+            fs.mkdirSync(left, { recursive: true });
+            fs.writeFileSync(path.join(left, 'stream.json'), JSON.stringify({ count: 999, secs: 999 }));
+            fs.writeFileSync(path.join(left, 'seg-000000.ts'), 'not from this stream');
+
+            await vodDownloadService.enqueue(sourceItemId);
+            await waitForQueueToEmpty();
+            expect(walk(complete)).toHaveLength(1);
+            expect(segmentHits().sort()).toEqual(Object.keys(hls.segments).sort());
+        });
     });
 
     it('refuses to overwrite an existing file and leaves nothing partial', async () => {

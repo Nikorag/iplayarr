@@ -65,3 +65,18 @@ export function makeSampleMp4(): Buffer {
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=duration=2', '-c:v', 'mpeg4', '-c:a', 'aac', '-shortest', file]);
     return fs.readFileSync(file);
 }
+
+/** A tiny real HLS VOD stream (about 4 one second MPEG-TS segments) generated with ffmpeg */
+export function makeSampleHls(): { playlist: string; segments: Record<string, Buffer> } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-hls-'));
+    execFileSync('ffmpeg', [
+        '-v', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=duration=4',
+        '-c:v', 'mpeg2video', '-g', '10', '-c:a', 'aac', '-shortest',
+        '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', '-hls_playlist_type', 'vod',
+        '-hls_segment_filename', path.join(dir, 'part%d.ts'), path.join(dir, 'index.m3u8'),
+    ]);
+    const segments: Record<string, Buffer> = {};
+    for (const name of fs.readdirSync(dir).filter((file) => file.endsWith('.ts'))) segments[name] = fs.readFileSync(path.join(dir, name));
+    return { playlist: fs.readFileSync(path.join(dir, 'index.m3u8'), 'utf-8'), segments };
+}

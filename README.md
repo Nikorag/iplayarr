@@ -332,6 +332,10 @@ One global setting (**Settings → VOD**, `VOD_DOWNLOAD_MODE`) decides what "dow
 
 Files go into the complete directory, organised for media servers: `Movies/Title.Year/Title.Year.mkv` and `TV/Show/Season 01/Show.S01E02.Episode.Title.mkv` (or `.strm`). An existing video is never overwritten; an existing STRM with an outdated link is replaced.
 
+#### Resuming HLS downloads
+
+When a source's stream is plain **HLS** (a finished `.m3u8` playlist of unencrypted MPEG-TS segments), FFmpeg mode downloads it segment by segment, four at a time, into the download folder, then joins them with ffmpeg (stream copy, no network). If the connection drops, the provider's link expires or the download is queued again after a restart, it **continues from the last complete segment**, as long as the provider still serves the same stream. Anything else (live streams, encrypted or fragmented HLS, separate audio renditions) and ordinary video files are handed to ffmpeg in one go, as before, and start again if interrupted. Joining the segments needs free space of roughly twice the video's size. Leftover segments are removed with the other stale download folders after three hours.
+
 #### What goes inside a STRM file
 
 Providers do not all behave the same, and some generate short-lived URLs. For example one real provider answers `405` to `HEAD`, answers `GET` on its token URL with a `301` to a generated, token-free URL, and serves that with `206` range responses. A STRM file must not hold such a generated URL, as it would stop working. `VOD_STRM_URL` makes the trade-off explicit:

@@ -355,6 +355,10 @@ One global setting (**Settings → VOD**, `VOD_DOWNLOAD_MODE`) decides what "dow
 
 Files go into the complete directory, organised for media servers: `Movies/Title.Year/Title.Year.mkv` and `TV/Show/Season 01/Show.S01E02.Episode.Title.mkv` (or `.strm`). An existing video is never overwritten; an existing STRM with an outdated link is replaced.
 
+#### Resuming HLS downloads
+
+When a source's stream is plain **HLS** (a finished `.m3u8` playlist of unencrypted MPEG-TS segments), FFmpeg mode downloads it segment by segment, four at a time, into the download folder, then joins them with ffmpeg (stream copy, no network). If the connection drops, the provider's link expires or the download is queued again after a restart, it **continues from the last complete segment**, as long as the provider still serves the same stream. Anything else (live streams, encrypted or fragmented HLS, separate audio renditions) and ordinary video files are handed to ffmpeg in one go, as before, and start again if interrupted. Joining the segments needs free space of roughly twice the video's size. Leftover segments are removed with the other stale download folders after three hours.
+
 #### Subtitles
 
 In FFmpeg mode, any **text subtitle tracks** inside the source (SubRip, ASS, WebVTT, `mov_text`...) are also saved as SRT files beside the video, named for Sonarr and Radarr's **Import Extra Files** and for media servers: `<video name>.eng.srt`, `<video name>.eng.sdh.srt` (hearing impaired), `<video name>.pol.forced.srt`. They are written in the same pass as the video, so nothing is downloaded twice. Picture based tracks (PGS, DVD) can't be converted and are skipped. A subtitle problem is logged and never fails the download.

@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { Axios } from 'axios';
 import https from 'https';
 import pLimit from 'p-limit';
 
@@ -42,6 +42,8 @@ class NativeScheduleService implements AbstractScheduleService {
     cacheTime: CacheService<number> = new CacheService('schedule_cache_time', FEED_RETENTION_SECONDS);
     detailsCache: CacheService<IPlayerDetails> = new CacheService('schedule_details_cache', DETAILS_RETENTION_SECONDS);
     caching: boolean = false;
+    // Shared keep-alive axios instance for the current refresh (schedule pages and details)
+    axiosInstance: Axios = axios;
     lastRefreshAttempt: number = 0;
     // Schedule pages that could not be loaded (after retries) during the current refresh
     failedPages: number = 0;
@@ -61,6 +63,7 @@ class NativeScheduleService implements AbstractScheduleService {
         try {
             await this.#refresh();
         } finally {
+            this.axiosInstance = axios;
             this.caching = false;
         }
     }
@@ -68,6 +71,9 @@ class NativeScheduleService implements AbstractScheduleService {
     async #refresh(): Promise<void> {
         this.failedPages = 0;
         this.pagesFetched = 0;
+        // Create a single axios instance with keep-alive agent, shared by schedule pages and details
+        const axiosInstance = axios.create({ httpsAgent: new https.Agent({ keepAlive: true }) });
+        this.axiosInstance = axiosInstance;
         const { sizeFactor } = await getQualityProfile();
 
         const rssHours: string = (await configService.getParameter(IplayarrParameter.RSS_FEED_HOURS)) as string;
@@ -92,10 +98,6 @@ class NativeScheduleService implements AbstractScheduleService {
         const chunks = splitArrayIntoChunks(uncachedPids, 5);
         let completed = 0;
         let lastLoggedPercent = 0;
-
-        // Create a single axios instance with keep-alive agent
-        const agent = new https.Agent({ keepAlive: true });
-        const axiosInstance = axios.create({ httpsAgent: agent })
 
         const chunkLimit = pLimit(10);
         await Promise.all(
@@ -258,7 +260,7 @@ class NativeScheduleService implements AbstractScheduleService {
     async #fetchWithRetry(url: string): Promise<string> {
         for (let attempt = 1; ; attempt++) {
             try {
-                return (await axios.get(url)).data;
+                return (await this.axiosInstance.get(url)).data;
             } catch (error) {
                 if (attempt >= SCHEDULE_PAGE_ATTEMPTS || !this.#isRetryable(error)) {
                     throw error;

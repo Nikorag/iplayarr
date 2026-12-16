@@ -64,7 +64,10 @@ export class ConfigFormValidator extends Validator {
         if (input.LIVE_TV_MODE && !['redirect', 'proxy'].includes(input.LIVE_TV_MODE)) {
             validatorError['LIVE_TV_MODE'] = 'Live TV mode must be redirect or proxy';
         }
-        Object.assign(validatorError, await this.validateVod(input));
+        // The VOD settings are hidden while the feature is off, so they cannot block saving
+        if (input.VOD_ENABLED === 'true') {
+            Object.assign(validatorError, await this.validateVod(input));
+        }
         if (input.AUTH_TYPE === 'oidc') {
             if (!input.OIDC_CONFIG_URL) {
                 validatorError['OIDC_CONFIG_URL'] = 'Please provide a valid OIDC configuration URL';

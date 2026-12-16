@@ -7,6 +7,7 @@ import configService from './configService';
 import episodeCacheService from './episodeCacheService';
 import loggingService from './loggingService';
 import syncService from './vod/syncService';
+import { isVodEnabled } from './vod/vodFeature';
 
 
 class TaskService {
@@ -16,6 +17,9 @@ class TaskService {
     async scheduleVodSync(): Promise<void> {
         this.#vodTask?.stop();
         this.#vodTask = undefined;
+        if (!(await isVodEnabled())) {
+            return;
+        }
         const schedule = (await configService.getParameter(IplayarrParameter.VOD_SYNC_SCHEDULE)) as string;
         if (!schedule || !cron.validate(schedule)) {
             return;

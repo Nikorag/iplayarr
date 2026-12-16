@@ -88,6 +88,7 @@ beforeEach(async () => {
     complete = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-arr-'));
     await configService.setParameter(IplayarrParameter.COMPLETE_DIR, complete);
     await configService.setParameter(IplayarrParameter.DOWNLOAD_DIR, fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-arrdl-')));
+    await configService.setParameter(IplayarrParameter.VOD_ENABLED, 'true');
     await configService.setParameter(IplayarrParameter.VOD_ALLOW_PRIVATE_NETWORKS, 'true');
     // Even with STRM as the global mode, Sonarr/Radarr grabs must produce real media
     await configService.setParameter(IplayarrParameter.VOD_DOWNLOAD_MODE, 'strm');
@@ -126,6 +127,13 @@ describe('Sonarr/Radarr flow', () => {
         expect(results[0].vodItemId).toBeTruthy();
         const films = await vodArrService.search({ q: 'Dune', explodeSeries: true });
         expect(films.map((r) => r.type)).toEqual(['MOVIE', 'MOVIE']);
+    });
+
+    it('is invisible to Sonarr/Radarr and the web search while the feature is off', async () => {
+        await configService.setParameter(IplayarrParameter.VOD_ENABLED, 'false');
+        expect(await searchXml({ t: 'movie', q: 'Dune 2021' })).toEqual([]);
+        expect(await vodArrService.search({ q: 'Cool Show', explodeSeries: true })).toEqual([]);
+        expect(await vodArrService.resolvePid('vod-anything')).toBeUndefined();
     });
 
     it('a VOD search failure never breaks the BBC results', async () => {

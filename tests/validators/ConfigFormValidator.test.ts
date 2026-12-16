@@ -188,3 +188,15 @@ describe('ConfigFormValidator VOD settings', () => {
         expect(await real.ffmpegRuns('/definitely/not/here')).toBe(false);
     });
 });
+
+describe('ConfigFormValidator VOD feature flag', () => {
+    it('only checks the hidden VOD settings once the feature is enabled', async () => {
+        const validator = new ConfigFormValidator();
+        validator.ffmpegRuns = jest.fn().mockResolvedValue(true);
+        const spy = jest.spyOn(validator, 'validateVod');
+        await validator.validate({ VOD_ENABLED: 'false', VOD_DOWNLOAD_MODE: 'curl' });
+        expect(spy).not.toHaveBeenCalled();
+        await validator.validate({ VOD_ENABLED: 'true', VOD_DOWNLOAD_MODE: 'curl' });
+        expect(spy).toHaveBeenCalledTimes(1);
+    });
+});

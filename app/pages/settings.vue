@@ -163,6 +163,15 @@
 
         <legend class="sub">VOD Sources</legend>
         <SelectInput
+            v-model="config.VOD_ENABLED"
+            :advanced="false"
+            name="Enable VOD Sources"
+            tooltip="Search and download from your own M3U playlists and Xtream Codes accounts, in iPlayarr, Sonarr and Radarr. Off by default: while off, none of this is shown or active."
+            :error="validationErrors.config?.VOD_ENABLED"
+            :options="trueOrFalse"
+        />
+        <template v-if="config.VOD_ENABLED == 'true'">
+        <SelectInput
             v-model="config.VOD_DOWNLOAD_MODE"
             name="VOD Download Mode"
             tooltip="How downloads from your media sources are handled."
@@ -224,6 +233,7 @@
             :error="validationErrors.config?.VOD_ALLOW_PRIVATE_NETWORKS"
             :options="trueOrFalse"
         />
+        </template>
 
         <legend class="sub">Authentication</legend>
         <SelectInput
@@ -291,7 +301,10 @@
                 </button>
             </div>
         </template>
-        <SourcesManager />
+        <template v-if="config.VOD_ENABLED == 'true'">
+            <SourcesManager v-if="globalSettings.VOD_ENABLED == 'true'" />
+            <InfoBar v-else>Save your settings to start adding media sources.</InfoBar>
+        </template>
     </div>
     <LoadingIndicator v-if="!loaded && !loadError" />
 </template>
@@ -324,6 +337,7 @@ const configChanges = ref(false);
 const ADVANCED_KEY = 'iplayarr.settings.showAdvanced';
 const showAdvanced = ref(readAdvancedPreference());
 const refreshGlobalSettings = inject('refreshGlobalSettings');
+const globalSettings = inject('globalSettings');
 
 const validationErrors = ref({
     config: {},

@@ -105,8 +105,10 @@ import { useRoute, useRouter } from 'vue-router';
 import InfoBar from '@/components/common/InfoBar.vue';
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue';
 import { ipFetch } from '@/lib/ipFetch';
+import { useVodGate } from '@/lib/useVodGate';
 import { buildQuery, mediaLabel } from '@/lib/vod';
 
+useVodGate();
 const route = useRoute();
 const router = useRouter();
 

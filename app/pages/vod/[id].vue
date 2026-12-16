@@ -95,8 +95,10 @@ import SettingsPageToolbar from '@/components/common/SettingsPageToolbar.vue';
 import dialogService from '@/lib/dialogService';
 import { ipFetch } from '@/lib/ipFetch';
 import toastService from '@/lib/toastService';
+import { useVodGate } from '@/lib/useVodGate';
 import { formatDuration, mediaLabel, sourceTypeLabel } from '@/lib/vod';
 
+useVodGate();
 const route = useRoute();
 const router = useRouter();
 const globalSettings = inject('globalSettings');

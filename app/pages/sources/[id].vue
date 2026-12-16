@@ -80,9 +80,11 @@ import { useRoute } from 'vue-router';
 import InfoBar from '@/components/common/InfoBar.vue';
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue';
 import { ipFetch } from '@/lib/ipFetch';
+import { useVodGate } from '@/lib/useVodGate';
 import { formatDate } from '@/lib/utils';
 import { buildQuery, mediaLabel, sourceTypeLabel } from '@/lib/vod';
 
+useVodGate();
 const route = useRoute();
 const id = route.params.id;
 const PAGE_SIZE = 50;

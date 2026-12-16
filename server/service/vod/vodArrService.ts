@@ -4,6 +4,7 @@ import { getDatabase } from '../../db/database';
 import { IPlayerSearchResult, VideoType } from '../../types/IPlayerSearchResult';
 import { cleanTitle, normaliseTitle, parseEpisodeTitle } from '../../utils/vodTitles';
 import catalogueService from './catalogueService';
+import { isVodEnabled } from './vodFeature';
 import { sanitiseSegment } from './vodNaming';
 
 /**
@@ -43,6 +44,7 @@ const releaseName = (title: string, year: number | undefined, quality: string | 
 
 const vodArrService = {
     async search(input: ArrSearch): Promise<IPlayerSearchResult[]> {
+        if (!(await isVodEnabled())) return [];
         const rawQ = (input.q ?? '').trim();
         if (!rawQ && !input.imdbid && !input.tmdbid) return [];
         if (rawQ === '*' && !input.imdbid && !input.tmdbid) return []; // RSS style "everything" queries are for the BBC feed
@@ -110,7 +112,7 @@ const vodArrService = {
 
     /** The catalogue item behind a grab's pid: a film's source item, or one episode of a series */
     async resolvePid(pid: string): Promise<{ sourceItemId: string; episodeId?: string } | undefined> {
-        if (!isVodPid(pid)) return undefined;
+        if (!isVodPid(pid) || !(await isVodEnabled())) return undefined;
         const id = pid.slice(VOD_PID_PREFIX.length);
         const { db, schema } = (await getDatabase()).orm();
         const [movie] = await db.select({ id: schema.vodSourceItems.id }).from(schema.vodSourceItems).where(eq(schema.vodSourceItems.id, id));

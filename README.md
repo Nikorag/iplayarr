@@ -314,6 +314,8 @@ Notes:
 
 Besides BBC iPlayer, iPlayarr can discover and download VOD (films and series) from any number of **M3U playlists** and **Xtream Codes** accounts. Nothing about the BBC features changes, and the Live TV tuner above is unrelated: your playlists are only ever read for their VOD entries.
 
+**This feature is off by default.** Until you switch on **Settings → VOD Sources → Enable VOD Sources** (`VOD_ENABLED`) and save, none of it is shown or active: no Discover page, no VOD settings or sources, no syncing, no results in search, and nothing offered to Sonarr/Radarr. Turning it off again hides it the same way and keeps your sources and catalogue, but also stops any existing managed STRM links from playing.
+
 1. In **Settings → Media sources**, add a source: an M3U playlist URL (with optional username/password) or a Xtream Codes server, username and password. Use **Test** to check it, and **Sync now** to read its catalogue. Sources also re-sync on a schedule (`VOD_SYNC_SCHEDULE`, every 6 hours by default).
 2. Open **Discover** to search the local catalogue across every enabled source. Filter by source, source type, category, genre, year or films/series. Open a title to see which sources offer it, pick one, and download it (for series, pick the episode or a whole season).
 
@@ -366,6 +368,7 @@ Playlist contents, provider responses and redirect targets are untrusted.
 
 | Property                   | Description                                                                         |
 | -------------------------- | ----------------------------------------------------------------------------------- |
+| VOD_ENABLED                | `false` (default) or `true`: switches the whole VOD feature on                      |
 | VOD_DOWNLOAD_MODE          | `ffmpeg` (default) or `strm`                                                        |
 | VOD_STRM_URL               | `direct` (default) or `managed`                                                     |
 | VOD_PLAYBACK_BASE_URL      | Address media players use to reach iPlayarr (needed for `managed`)                  |

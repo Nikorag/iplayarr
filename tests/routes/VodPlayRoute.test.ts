@@ -45,6 +45,7 @@ afterAll(() => server.close());
 beforeEach(async () => {
     freshDb();
     removed = false;
+    await configService.setParameter(IplayarrParameter.VOD_ENABLED, 'true');
     await configService.setParameter(IplayarrParameter.VOD_ALLOW_PRIVATE_NETWORKS, 'true');
     const source = await sourceService.create({ name: 'P', type: 'm3u', url: `${server.origin}/list.m3u` });
     await syncService.syncSource(source.id);

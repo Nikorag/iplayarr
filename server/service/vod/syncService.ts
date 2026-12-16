@@ -12,6 +12,7 @@ import socketService from '../socketService';
 import { SourceIngest } from './catalogueIngest';
 import { getProvider } from './providers';
 import sourceService, { runningSyncs } from './sourceService';
+import { isVodEnabled } from './vodFeature';
 
 const MAX_RUNS_KEPT = 20;
 const SYNC_TIMEOUT_MS = 60 * 60 * 1000;
@@ -131,6 +132,7 @@ const syncService = {
 
     /** Scheduled entry point: every enabled, auto-syncing source that is due, a few at a time, independently */
     async syncDueSources(trigger: 'scheduled' | 'manual' = 'scheduled'): Promise<SyncSummary[]> {
+        if (!(await isVodEnabled())) return [];
         const sources = (await sourceService.list()).filter((s) => s.enabled && (trigger === 'manual' || s.config.autoSync));
         const due = sources.filter((s) => {
             if (trigger === 'manual' || !s.config.syncIntervalHours) return true;

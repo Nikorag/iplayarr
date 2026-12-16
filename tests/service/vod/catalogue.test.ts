@@ -45,6 +45,7 @@ afterAll(() => server.close());
 
 beforeEach(async () => {
     freshDb();
+    await configService.setParameter(IplayarrParameter.VOD_ENABLED, 'true');
     await configService.setParameter(IplayarrParameter.VOD_ALLOW_PRIVATE_NETWORKS, 'true');
     playlist = '';
     xtream = {};

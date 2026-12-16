@@ -79,6 +79,7 @@ const configService = {
         AUTH_TYPE: 'form',
         LIVE_TV_ENABLED: 'false',
         LIVE_TV_MODE: 'redirect',
+        VOD_ENABLED: 'false',
         VOD_DOWNLOAD_MODE: 'ffmpeg',
         VOD_STRM_URL: 'direct',
         FFMPEG_EXEC: 'ffmpeg',

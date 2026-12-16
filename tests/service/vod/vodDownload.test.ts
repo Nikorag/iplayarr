@@ -78,6 +78,7 @@ beforeEach(async () => {
     download = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-dl-'));
     await configService.setParameter(IplayarrParameter.COMPLETE_DIR, complete);
     await configService.setParameter(IplayarrParameter.DOWNLOAD_DIR, download);
+    await configService.setParameter(IplayarrParameter.VOD_ENABLED, 'true');
     await configService.setParameter(IplayarrParameter.VOD_ALLOW_PRIVATE_NETWORKS, 'true');
     const source = await sourceService.create({ name: 'Playlist', type: 'm3u', url: `${server.origin}/list.m3u` });
     await syncService.syncSource(source.id);

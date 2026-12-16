@@ -49,7 +49,10 @@ export default defineEventHandler(async (event) => {
             await configService.setParameter(key as IplayarrParameter, val);
         }
     }
-    if (Object.prototype.hasOwnProperty.call(body, IplayarrParameter.VOD_SYNC_SCHEDULE)) {
+    if (
+        Object.prototype.hasOwnProperty.call(body, IplayarrParameter.VOD_SYNC_SCHEDULE) ||
+        Object.prototype.hasOwnProperty.call(body, IplayarrParameter.VOD_ENABLED)
+    ) {
         await taskService.scheduleVodSync();
     }
     return body;

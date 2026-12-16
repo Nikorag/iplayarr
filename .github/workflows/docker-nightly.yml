@@ -1,0 +1,163 @@
+name: Publish nightly Docker image
+
+on:
+    schedule:
+        # 05:00 UTC every day (GitHub cron is always UTC)
+        - cron: '0 5 * * *'
+    workflow_dispatch:
+        inputs:
+            force:
+                description: 'Build even if main has not changed since the last nightly'
+                type: boolean
+                default: false
+
+env:
+    IMAGE: nikorag/iplayarr
+
+# Publishes :nightly and :nightly-redis only. :latest, :latest-redis and version tags are owned by
+# docker-publish.yml and are never touched here.
+#
+# The commit each nightly was built from is stored in its org.opencontainers.image.revision label, so the
+# check job can skip the build when main has not moved since the last one.
+jobs:
+    check:
+        name: Check for changes
+        runs-on: ubuntu-latest
+        outputs:
+            changed: ${{ steps.compare.outputs.changed }}
+        steps:
+            - name: Compare main with the published nightly
+              id: compare
+              env:
+                  FORCE: ${{ inputs.force }}
+              run: |
+                  current="${{ github.sha }}"
+                  published=$(skopeo inspect --config "docker://${IMAGE}:nightly" 2>/dev/null \
+                      | jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' || true)
+                  echo "main: $current"
+                  echo "published nightly: ${published:-none}"
+                  if [ "$FORCE" = "true" ] || [ "$current" != "$published" ]; then
+                      echo "changed=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "changed=false" >> "$GITHUB_OUTPUT"
+                      echo "No changes since the last nightly, skipping." >> "$GITHUB_STEP_SUMMARY"
+                  fi
+
+    build:
+        name: Build ${{ matrix.variant }} ${{ matrix.platform }}
+        needs: check
+        if: needs.check.outputs.changed == 'true'
+        runs-on: ${{ matrix.runner }}
+        strategy:
+            fail-fast: true
+            matrix:
+                variant: [standard, redis]
+                # linux/arm/v7 is not built: rolldown (used by the Nuxt build) has no linux-arm-musleabihf binary for Alpine
+                platform: [linux/amd64, linux/arm64]
+                include:
+                    - platform: linux/amd64
+                      runner: ubuntu-latest
+                    - platform: linux/arm64
+                      runner: ubuntu-24.04-arm
+                    - variant: standard
+                      title: iPlayarr (nightly)
+                      description: iPlayarr nightly build (standard image, without Redis)
+                    - variant: redis
+                      title: iPlayarr (nightly, with Redis)
+                      description: iPlayarr nightly build with a bundled Redis cache
+
+        steps:
+            - name: Check out the repo
+              uses: actions/checkout@v4
+
+            - name: Prepare
+              run: echo "PLATFORM_PAIR=${PLATFORM//\//-}" >> $GITHUB_ENV
+              env:
+                  PLATFORM: ${{ matrix.platform }}
+
+            - name: Log in to Docker Hub
+              uses: docker/login-action@f4ef78c080cd8ba55a85445d5b36e214a81df20a
+              with:
+                  username: ${{ secrets.DOCKER_USERNAME }}
+                  password: ${{ secrets.DOCKER_PASSWORD }}
+
+            - name: Extract metadata (labels) for Docker
+              id: meta
+              uses: docker/metadata-action@9ec57ed1fcdbf14dcef7dfbe97b2010124a938b7
+              with:
+                  images: ${{ env.IMAGE }}
+                  labels: |
+                      org.opencontainers.image.title=${{ matrix.title }}
+                      org.opencontainers.image.description=${{ matrix.description }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      io.iplayarr.variant=${{ matrix.variant }}
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
+
+            - name: Write version to JSON
+              run: echo '{"version": "nightly"}' > server/config/version.json
+
+            - name: Build and push by digest
+              id: build
+              uses: docker/build-push-action@3b5e8027fcad23fda98b2e3ac259d8d67585f671
+              with:
+                  context: .
+                  file: ./Dockerfile
+                  platforms: ${{ matrix.platform }}
+                  labels: ${{ steps.meta.outputs.labels }}
+                  build-args: |
+                      iplayarr_version=nightly
+                      VARIANT=${{ matrix.variant }}
+                  outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+            - name: Export digest
+              run: |
+                  mkdir -p ${{ runner.temp }}/digests
+                  digest="${{ steps.build.outputs.digest }}"
+                  touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+            - name: Upload digest
+              uses: actions/upload-artifact@v4
+              with:
+                  name: digests-${{ matrix.variant }}-${{ env.PLATFORM_PAIR }}
+                  path: ${{ runner.temp }}/digests/*
+                  if-no-files-found: error
+                  retention-days: 1
+
+    merge:
+        name: Publish multi-arch nightly (${{ matrix.variant }})
+        runs-on: ubuntu-latest
+        needs: build
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - variant: standard
+                      tag: nightly
+                    - variant: redis
+                      tag: nightly-redis
+
+        steps:
+            - name: Download digests
+              uses: actions/download-artifact@v4
+              with:
+                  path: ${{ runner.temp }}/digests
+                  pattern: digests-${{ matrix.variant }}-*
+                  merge-multiple: true
+
+            - name: Log in to Docker Hub
+              uses: docker/login-action@f4ef78c080cd8ba55a85445d5b36e214a81df20a
+              with:
+                  username: ${{ secrets.DOCKER_USERNAME }}
+                  password: ${{ secrets.DOCKER_PASSWORD }}
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
+
+            - name: Create manifest list and push
+              working-directory: ${{ runner.temp }}/digests
+              run: |
+                  docker buildx imagetools create \
+                      -t "${{ env.IMAGE }}:${{ matrix.tag }}" \
+                      $(printf '${{ env.IMAGE }}@sha256:%s ' *)

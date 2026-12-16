@@ -5,6 +5,8 @@ import nzbFacade from '../../facade/nzbFacade';
 import appService from '../../service/appService';
 import loggingService from '../../service/loggingService';
 import queueService from '../../service/queueService';
+import { isVodPid } from '../../service/vod/vodArrService';
+import vodDownloadService from '../../service/vod/vodDownloadService';
 import { App } from '../../types/App';
 import { AppType } from '../../types/AppType';
 import { VideoType } from '../../types/IPlayerSearchResult';
@@ -61,7 +63,13 @@ export default async (event: H3Event) => {
     for (const nzb of parsed) {
         if (nzb.kind === 'iplayarr') {
             const { pid, nzbName, type, appId } = nzb.details;
-            queueService.addToQueue(pid, nzbName, type, appId, category);
+            if (isVodPid(pid)) {
+                if (!(await vodDownloadService.enqueueFromArr(pid, nzbName, type, appId, category))) {
+                    return fail(event, 404, `'${nzbName}' is no longer available from its VOD source`);
+                }
+            } else {
+                queueService.addToQueue(pid, nzbName, type, appId, category);
+            }
             pids.push(pid);
         }
     }

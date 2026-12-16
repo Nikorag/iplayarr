@@ -310,6 +310,75 @@ Notes:
 | LIVE_TV_ENABLED | `true` to enable Live TV (default `false`)        |
 | LIVE_TV_MODE    | Default delivery: `redirect` (default) or `proxy` |
 
+## VOD sources (M3U and Xtream Codes)
+
+Besides BBC iPlayer, iPlayarr can discover and download VOD (films and series) from any number of **M3U playlists** and **Xtream Codes** accounts. Nothing about the BBC features changes, and the Live TV tuner above is unrelated: your playlists are only ever read for their VOD entries.
+
+**This feature is off by default.** Until you switch on **Settings → VOD Sources → Enable VOD Sources** (`VOD_ENABLED`) and save, none of it is shown or active: no Discover page, no VOD settings or sources, no syncing, no results in search, and nothing offered to Sonarr/Radarr. Turning it off again hides it the same way and keeps your sources and catalogue, but also stops any existing managed STRM links from playing.
+
+1. In **Settings → Media sources**, add a source: an M3U playlist URL (with optional username/password) or a Xtream Codes server, username and password. Use **Test** to check it, and **Sync now** to read its catalogue. Sources also re-sync on a schedule (`VOD_SYNC_SCHEDULE`, every 6 hours by default).
+2. Open **Discover** to search the local catalogue across every enabled source. Filter by source, source type, category, genre, year or films/series. Open a title to see which sources offer it, pick one, and download it (for series, pick the episode or a whole season).
+
+Searching never contacts a provider: it uses the synchronised catalogue. Disabling a source hides it from search and stops it syncing without deleting anything. Deleting a source removes what only it provided, but keeps titles that another source still offers.
+
+### FFmpeg or STRM
+
+One global setting (**Settings → VOD**, `VOD_DOWNLOAD_MODE`) decides what "download" means. Both modes use the normal download queue, history, concurrency limit and cancel.
+
+| Mode       | What happens                                                                                                                                     | Trade-off                                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| **ffmpeg** | The original video is saved with FFmpeg's stream copy (`-c copy`): no re-encoding, no quality loss, almost no CPU. Container follows the source (mp4 stays mp4, anything else becomes mkv) | Needs disk space and FFmpeg (included in the Docker image). The file is yours whatever the provider does later |
+| **strm**   | A tiny `.strm` file holding the playback URL is written. **Nothing is downloaded.** Jellyfin, Kodi and Emby play from the URL                    | Playback depends on the provider staying available and the link staying valid                                   |
+
+Files go into the complete directory, organised for media servers: `Movies/Title.Year/Title.Year.mkv` and `TV/Show/Season 01/Show.S01E02.Episode.Title.mkv` (or `.strm`). An existing video is never overwritten; an existing STRM with an outdated link is replaced.
+
+#### What goes inside a STRM file
+
+Providers do not all behave the same, and some generate short-lived URLs. For example one real provider answers `405` to `HEAD`, answers `GET` on its token URL with a `301` to a generated, token-free URL, and serves that with `206` range responses. A STRM file must not hold such a generated URL, as it would stop working. `VOD_STRM_URL` makes the trade-off explicit:
+
+- **direct** (default): the file holds the provider's own URL (for Xtream, `http://server/movie/<user>/<pass>/<id>.<ext>`). Players follow redirects themselves. Simple, and works if iPlayarr is off, but the **file contains your provider credentials/token**, and the link breaks if the provider rotates them (re-run the download after a re-sync to refresh it).
+- **managed**: the file holds a link to iPlayarr (`<VOD_PLAYBACK_BASE_URL>/vod/play/<id>?t=<signature>`). When played, iPlayarr looks up the provider's *current* URL, follows redirects, and streams the video straight through, including `Range` requests, without buffering it. The link holds no provider credentials and no API key, only a signature that is valid for that one item. iPlayarr must stay reachable from your media server, and `VOD_PLAYBACK_BASE_URL` must be set to an address the media server can use (for example `http://192.168.1.10:4404`).
+
+In FFmpeg mode the URL is resolved immediately before downloading, so redirects and short-lived tokens are not a problem, and a download interrupted by an expired URL is retried (up to four attempts) with a freshly resolved one.
+
+### Sonarr and Radarr
+
+The VOD catalogue is also searchable by Sonarr and Radarr through the iPlayarr indexer and download client you already set up for the BBC, with nothing extra to configure.
+
+- **Search:** Radarr and Sonarr searches return matching VOD titles alongside BBC results, as release names they can parse (`Dune.2021.WEBDL.2160p-VOD`, `Cool.Show.S01E02.Pilot.WEBDL-VOD`). A resolution tag in the provider's title (4K, FHD, 1080p, 720p) becomes the quality; if there is none the release has no resolution, so a Radarr/Sonarr quality profile that requires one will reject it. Where several sources offer a title, the first enabled source is the one offered. Series episodes are read from the provider when searched, so the first search for a show can take a moment. "Everything" (`*`) queries are not answered from VOD.
+- **Grab:** a grab goes through the normal queue and shows in the SABnzbd queue and history. Grabs from Sonarr/Radarr **always use FFmpeg**, whatever the global VOD mode, because they can only import real video files. The file is saved flat in the complete directory as `<release name>.mkv` (or `.mp4`) and reported to them with its real path. If the source has gone by the time of the grab, or the download fails, it is reported as failed so they can look elsewhere.
+- Downloads started from the iPlayarr web UI are not shown to Sonarr/Radarr.
+
+### How sources are recognised
+
+- **M3U**: standard and extended playlists are read as a stream (so large playlists are fine), with any line ending, a BOM, Unicode titles, quoted or bare attributes and missing metadata. Live TV is filtered out: entries are scored on the URL path (`/movie/`, `/series/`, `/live/`), file extension, `#EXTINF` duration, `group-title`, `tvg-id` and season/episode numbering. No single signal decides (a `.mp4` can be a looping channel, VOD often has no extension). Entries that remain unclear are skipped by default (there is a per-source option to include them), and the score and reasons are stored with every item.
+- **Xtream Codes**: account info, VOD and series categories, VOD streams and series, with provider differences tolerated (ids as strings or numbers, objects instead of arrays, missing fields, servers that cannot list everything at once). Series episodes and per-title details are fetched on demand when you open a title.
+
+Titles from different sources are merged into one catalogue entry when they are clearly the same: a shared TMDB/IMDb id, or the same normalised title, year and type. Anything less certain (for example a title with no year against one with a year) stays separate, as do titles whose external ids disagree.
+
+### Security
+
+Playlist contents, provider responses and redirect targets are untrusted.
+
+- Only `http` and `https` are accepted. Every request, and every redirect hop (at most 5), is validated, and DNS results are checked at connect time. Link-local, metadata (`169.254.169.254`), multicast and reserved addresses are always refused. The address you type in for a source may be on your own network, but anything a provider points at beyond it (stream URLs, redirects) must be public, unless you enable `VOD_ALLOW_PRIVATE_NETWORKS`.
+- Credentials are sent only to the origin they belong to, and are dropped when a redirect changes origin.
+- Source credentials and playlist URLs (which routinely hold tokens) are **encrypted at rest** (AES-256-GCM) and never returned by the API: the interface only sees a redacted address and whether a password is set. Errors and logs are scrubbed of credentials and URL query strings. The encryption key is taken from `SECRET_KEY` if set; otherwise one is generated and stored in the database's `meta` table, which protects exports of the sources table but not someone with the whole database. Set `SECRET_KEY` if you want the key kept separate.
+- FFmpeg is started with an argument array (never a shell), restricted to `http,https,tcp,tls,crypto`, and copies streams only. Output names are sanitised and confined to the complete directory.
+- The one thing ffmpeg does itself is open the final URL iPlayarr resolved for it. iPlayarr validates the redirect chain before handing it over, but ffmpeg then connects on its own.
+
+| Property                   | Description                                                                         |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| VOD_ENABLED                | `false` (default) or `true`: switches the whole VOD feature on                      |
+| VOD_DOWNLOAD_MODE          | `ffmpeg` (default) or `strm`                                                        |
+| VOD_STRM_URL               | `direct` (default) or `managed`                                                     |
+| VOD_PLAYBACK_BASE_URL      | Address media players use to reach iPlayarr (needed for `managed`)                  |
+| FFMPEG_EXEC                | Path to the ffmpeg executable (default `ffmpeg`)                                    |
+| VOD_SYNC_SCHEDULE          | Cron expression for catalogue sync (default `0 */6 * * *`)                          |
+| VOD_SYNC_CONCURRENCY       | Sources synchronised at the same time (default `2`)                                 |
+| VOD_MAX_ITEMS_PER_SOURCE   | Catalogue size limit per source (default `250000`)                                  |
+| VOD_ALLOW_PRIVATE_NETWORKS | `true` to let media/redirect URLs point at private addresses (default `false`)      |
+| SECRET_KEY                 | Optional key used to encrypt source credentials                                     |
+
 ## Development Setup
 
 To run iPlayarr locally for development:

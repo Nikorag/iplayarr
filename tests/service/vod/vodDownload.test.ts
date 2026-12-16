@@ -1,0 +1,225 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+import configService from '../../../server/service/configService';
+import historyService from '../../../server/service/historyService';
+import queueService from '../../../server/service/queueService';
+import catalogueService from '../../../server/service/vod/catalogueService';
+import sourceService from '../../../server/service/vod/sourceService';
+import syncService from '../../../server/service/vod/syncService';
+import vodDownloadService from '../../../server/service/vod/vodDownloadService';
+import { IplayarrParameter } from '../../../server/types/IplayarrParameters';
+import { QueueEntryStatus } from '../../../server/types/responses/sabnzbd/QueueResponse';
+import { closeDb, freshDb } from '../../helpers/vodDb';
+import { ffmpegAvailable, Fixture, makeSampleMp4, serveBytes, startServer } from '../../helpers/vodServer';
+
+jest.mock('../../../server/db/database', () => ({
+    getDatabase: () => Promise.resolve(jest.requireActual('../../helpers/vodDb').currentDb()),
+}));
+jest.mock('../../../server/service/loggingService');
+jest.setTimeout(60000);
+
+const hasFfmpeg = ffmpegAvailable();
+let server: Fixture;
+let sample: Buffer;
+let complete: string;
+let download: string;
+let mode: 'ok' | 'expired-first' = 'ok';
+let sourceItemId: string;
+let generation = 0;
+
+const waitForQueueToEmpty = async () => {
+    for (let i = 0; i < 300; i++) {
+        if (queueService.getQueue().length === 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('queue never drained');
+};
+const walk = (dir: string): string[] =>
+    fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)])) : [];
+
+beforeAll(async () => {
+    sample = hasFfmpeg ? makeSampleMp4() : Buffer.alloc(1000, 1);
+    server = await startServer((req, res) => {
+        const url = new URL(req.url!, 'http://x');
+        if (url.pathname === '/list.m3u') {
+            return void res.end(`#EXTM3U\n#EXTINF:2 group-title="Movies",My Film (2020)\n${server.origin}/vod/film.mp4?token=bearer\n`);
+        }
+        if (url.pathname === '/vod/film.mp4') {
+            if (req.method === 'HEAD') {
+                res.statusCode = 405;
+                return void res.end();
+            }
+            res.statusCode = 301;
+            res.setHeader('Location', `/generated/${++generation}.mp4`);
+            return void res.end();
+        }
+        if (url.pathname.startsWith('/generated/')) {
+            // The first generated URL answers the one byte probe, then "expires" before ffmpeg can use it
+            if (mode === 'expired-first' && url.pathname === '/generated/1.mp4' && req.headers.range !== 'bytes=0-0') {
+                res.statusCode = 403;
+                return void res.end('expired');
+            }
+            return serveBytes(req, res, sample);
+        }
+        res.statusCode = 404;
+        res.end();
+    });
+});
+afterAll(() => server.close());
+
+beforeEach(async () => {
+    freshDb();
+    mode = 'ok';
+    generation = 0;
+    server.hits.length = 0;
+    complete = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-complete-'));
+    download = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-dl-'));
+    await configService.setParameter(IplayarrParameter.COMPLETE_DIR, complete);
+    await configService.setParameter(IplayarrParameter.DOWNLOAD_DIR, download);
+    await configService.setParameter(IplayarrParameter.VOD_ENABLED, 'true');
+    await configService.setParameter(IplayarrParameter.VOD_ALLOW_PRIVATE_NETWORKS, 'true');
+    const source = await sourceService.create({ name: 'Playlist', type: 'm3u', url: `${server.origin}/list.m3u` });
+    await syncService.syncSource(source.id);
+    const [item] = (await catalogueService.search({})).items;
+    sourceItemId = item.preferredSourceItemId!;
+});
+afterEach(async () => {
+    await closeDb();
+});
+
+describe('STRM mode', () => {
+    beforeEach(() => configService.setParameter(IplayarrParameter.VOD_DOWNLOAD_MODE, 'strm'));
+
+    it('writes a .strm pointing at the stable source URL (not the generated redirect) and records history', async () => {
+        const queued = await vodDownloadService.enqueue(sourceItemId);
+        expect(queued).toMatchObject({ mode: 'strm', name: 'My.Film.2020' });
+        await waitForQueueToEmpty();
+
+        const files = walk(complete);
+        expect(files).toEqual([path.join(complete, 'Movies', 'My.Film.2020', 'My.Film.2020.strm')]);
+        const content = fs.readFileSync(files[0], 'utf-8').trim();
+        expect(content).toBe(`${server.origin}/vod/film.mp4?token=bearer`);
+        expect(content).not.toContain('/generated/');
+        expect(walk(download)).toEqual([]);
+
+        const [entry] = await historyService.getHistory();
+        expect(entry).toMatchObject({ status: QueueEntryStatus.COMPLETE, vod: { mode: 'strm', output: path.join('Movies', 'My.Film.2020', 'My.Film.2020.strm') } });
+        expect(entry.note).toMatch(/no media was downloaded/i);
+    });
+
+    it('is idempotent, replaces an outdated link, and refuses to queue the same item twice at once', async () => {
+        await vodDownloadService.enqueue(sourceItemId);
+        await expect(vodDownloadService.enqueue(sourceItemId)).rejects.toMatchObject({ status: 409 });
+        await waitForQueueToEmpty();
+        const file = walk(complete)[0];
+        const before = fs.statSync(file).mtimeMs;
+
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect(fs.statSync(file).mtimeMs).toBe(before);
+        expect((await historyService.getHistory()).at(-1)!.note).toMatch(/already exists/);
+
+        fs.writeFileSync(file, 'http://old.example/stale\n');
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect(fs.readFileSync(file, 'utf-8')).toContain('/vod/film.mp4?token=bearer');
+        expect(walk(complete).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    });
+
+    it('managed mode writes an iPlayarr playback link that carries no provider credentials', async () => {
+        await configService.setParameter(IplayarrParameter.VOD_STRM_URL, 'managed');
+        await expect(vodDownloadService.enqueue(sourceItemId)).rejects.toThrow(/address that players can reach/);
+        await configService.setParameter(IplayarrParameter.VOD_PLAYBACK_BASE_URL, 'http://iplayarr.lan:4404/');
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        const content = fs.readFileSync(walk(complete)[0], 'utf-8').trim();
+        expect(content).toMatch(new RegExp(`^http://iplayarr\\.lan:4404/vod/play/${sourceItemId}\\?t=[0-9a-f]{40}$`));
+        expect(content).not.toMatch(/bearer|token=bearer/);
+    });
+
+    it('fails (and writes nothing) if the provider rejects the item', async () => {
+        await sourceService.update((await sourceService.list())[0].id, { url: `${server.origin}/nothing-here.m3u` });
+        const { db, schema } = jest.requireActual('../../helpers/vodDb').currentDb().orm();
+        await db.update(schema.vodSourceItems).set({ locator: JSON.stringify({ url: `${server.origin}/vod/missing.mp4` }) });
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect(walk(complete)).toEqual([]);
+        expect((await historyService.getHistory())[0]).toMatchObject({ status: QueueEntryStatus.FAILED });
+    });
+});
+
+(hasFfmpeg ? describe : describe.skip)('FFmpeg mode', () => {
+    beforeEach(() => configService.setParameter(IplayarrParameter.VOD_DOWNLOAD_MODE, 'ffmpeg'));
+
+    it('downloads through the redirect with stream copy into the complete directory and cleans up', async () => {
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        const files = walk(complete);
+        expect(files).toEqual([path.join(complete, 'Movies', 'My.Film.2020', 'My.Film.2020.mp4')]);
+        expect(fs.statSync(files[0]).size).toBeGreaterThan(1000);
+        expect(walk(download)).toEqual([]);
+        const [entry] = await historyService.getHistory();
+        expect(entry.status).toBe(QueueEntryStatus.COMPLETE);
+        expect(server.hits.some((h) => h.method === 'GET' && h.url.startsWith('/generated/') && h.headers.range)).toBe(true);
+        expect(server.hits.map((h) => h.method)).not.toContain('HEAD');
+    });
+
+    it('refuses to overwrite an existing file and leaves nothing partial', async () => {
+        const target = path.join(complete, 'Movies', 'My.Film.2020');
+        fs.mkdirSync(target, { recursive: true });
+        fs.writeFileSync(path.join(target, 'My.Film.2020.mp4'), 'precious');
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect(fs.readFileSync(path.join(target, 'My.Film.2020.mp4'), 'utf-8')).toBe('precious');
+        expect(walk(complete)).toHaveLength(1);
+        expect((await historyService.getHistory())[0]).toMatchObject({ status: QueueEntryStatus.FAILED, failMessage: expect.stringMatching(/already exists/) });
+    });
+
+    it('cancelling mid-download kills ffmpeg and leaves no incomplete file anywhere', async () => {
+        // A slow provider so there is time to cancel
+        const slow = await startServer((req, res) => {
+            res.setHeader('Content-Type', 'video/mp4');
+            res.setHeader('Accept-Ranges', 'bytes');
+            if (req.headers.range === 'bytes=0-0') {
+                res.statusCode = 206;
+                res.setHeader('Content-Range', 'bytes 0-0/100000000');
+                return void res.end(Buffer.from([0]));
+            }
+            res.setHeader('Content-Length', 100000000);
+            res.write(Buffer.alloc(1000));
+        });
+        try {
+            const { db, schema } = jest.requireActual('../../helpers/vodDb').currentDb().orm();
+            await db.update(schema.vodSourceItems).set({ locator: JSON.stringify({ url: `${slow.origin}/x.mp4` }) });
+            const { pid } = await vodDownloadService.enqueue(sourceItemId);
+            for (let i = 0; i < 100 && !queueService.getFromQueue(pid)?.process; i++) await new Promise((r) => setTimeout(r, 50));
+            expect(queueService.getFromQueue(pid)?.process).toBeDefined();
+            queueService.cancelItem(pid);
+            await new Promise((r) => setTimeout(r, 1500));
+            expect(walk(complete)).toEqual([]);
+            expect(walk(download)).toEqual([]);
+        } finally {
+            await slow.close();
+        }
+    });
+
+    it('retries with a fresh URL when the provider rejects an expired one', async () => {
+        mode = 'expired-first';
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect(walk(complete)).toHaveLength(1);
+        expect((await historyService.getHistory())[0].status).toBe(QueueEntryStatus.COMPLETE);
+        // It really did go back to the provider for a new generated URL
+        expect(server.hits.some((h) => h.url === '/generated/2.mp4' && h.headers.range !== 'bytes=0-0')).toBe(true);
+    });
+
+    it('reports a missing ffmpeg clearly', async () => {
+        await configService.setParameter(IplayarrParameter.FFMPEG_EXEC, '/definitely/not/ffmpeg');
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect((await historyService.getHistory())[0]).toMatchObject({ status: QueueEntryStatus.FAILED, failMessage: expect.stringMatching(/ffmpeg was not found/) });
+        expect(walk(download)).toEqual([]);
+    });
+});

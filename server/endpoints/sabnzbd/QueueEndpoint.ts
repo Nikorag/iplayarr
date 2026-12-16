@@ -31,9 +31,10 @@ const actionDirectory: EndpointDirectory = {
     },
 
     _default: async () => {
-        const queue: QueueEntry[] = queueService.getQueue();
+        // VOD downloads started from the web UI are not Sonarr/Radarr grabs, so only grabs made by them are shown
+        const queue: QueueEntry[] = queueService.getQueue().filter(({ vod }) => !vod || vod.arr);
         const downloadQueue: QueueEntry[] = queue.filter(({ status }) => status == QueueEntryStatus.DOWNLOADING);
-        const iplayerComplete = await historyService.getHistory();
+        const iplayerComplete = (await historyService.getHistory()).filter(({ vod }) => !vod || vod.arr);
 
         const totalMb = queue.reduce((acc, slot) => acc + (slot.details?.size || 0), 0);
         const totalMbLeft = queue.reduce((acc, slot) => acc + (slot.details?.sizeLeft || 0), 0);

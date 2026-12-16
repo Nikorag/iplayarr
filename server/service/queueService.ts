@@ -4,6 +4,7 @@ import { IplayarrParameter } from '../types/IplayarrParameters';
 import { VideoType } from '../types/IPlayerSearchResult';
 import { QueueEntry } from '../types/QueueEntry';
 import { QueueEntryStatus } from '../types/responses/sabnzbd/QueueResponse';
+import { VodJob } from '../types/vod/VodJob';
 import { isValidPid, sanitiseFileName } from '../utils/security';
 import configService from './configService';
 import historyService from './historyService';
@@ -36,11 +37,14 @@ async function startQueuedDownloads(): Promise<void> {
 
         try {
             const downloadProcess = await downloadFacade.download(next.pid);
-            if (queue.includes(next)) {
-                next.process = downloadProcess;
-            } else {
-                // Cancelled while the download was starting
-                downloadProcess.kill('SIGKILL');
+            // VOD downloads run (and track their own process) in the background, so there may be nothing to keep
+            if (downloadProcess) {
+                if (queue.includes(next)) {
+                    next.process = downloadProcess;
+                } else {
+                    // Cancelled while the download was starting
+                    downloadProcess.kill('SIGKILL');
+                }
             }
         } catch (err: any) {
             loggingService.error(next.pid, `Failed to start download for '${next.nzbName}': ${err?.message ?? err}`);
@@ -54,7 +58,7 @@ async function startQueuedDownloads(): Promise<void> {
 
 const queueService = {
     /** Returns false (and queues nothing) if the pid is not a valid one or is already in the queue. */
-    addToQueue: (pid: string, nzbName: string, type: VideoType, appId?: string, category?: string): boolean => {
+    addToQueue: (pid: string, nzbName: string, type: VideoType, appId?: string, category?: string, vod?: VodJob): boolean => {
         if (!isValidPid(pid)) {
             loggingService.error(`Refusing to queue '${nzbName}': '${pid}' is not a valid programme id`);
             return false;
@@ -71,6 +75,7 @@ const queueService = {
             type,
             appId,
             category,
+            ...(vod ? { vod } : {}),
         };
         queue.push(queueEntry);
         queueService.moveQueue();

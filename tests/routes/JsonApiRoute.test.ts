@@ -14,6 +14,7 @@ jest.mock('../../server/facade/searchFacade');
 jest.mock('../../server/service/iplayerDetailsService');
 jest.mock('../../server/service/queueService');
 jest.mock('../../server/service/loggingService');
+jest.mock('../../server/service/vod/vodArrService');
 
 import nzbFacade from '../../server/facade/nzbFacade';
 import scheduleFacade from '../../server/facade/scheduleFacade';
@@ -21,6 +22,7 @@ import searchFacade from '../../server/facade/searchFacade';
 import iplayerDetailsService from '../../server/service/iplayerDetailsService';
 import loggingService from '../../server/service/loggingService';
 import queueService from '../../server/service/queueService';
+import vodArrService from '../../server/service/vod/vodArrService';
 import { ApiError } from '../../server/types/responses/ApiResponse';
 
 const app = nodeApp([
@@ -68,11 +70,28 @@ describe('JsonApiRoute', () => {
         it('should return search results', async () => {
             const mockResults = [{ title: 'Episode 1', pid: 'b012345' }];
             (searchFacade.search as jest.Mock).mockResolvedValue(mockResults);
+            (vodArrService.search as jest.Mock).mockResolvedValue([]);
 
             const res = await request(app).get('/search').query({ q: 'test' });
 
             expect(res.status).toBe(200);
             expect(res.body).toEqual(mockResults);
+        });
+
+        it('should interlace VOD results with the BBC ones by title, and survive a VOD failure', async () => {
+            (searchFacade.search as jest.Mock).mockResolvedValue([{ title: 'Dune Special', pid: 'b012345' }]);
+            (vodArrService.search as jest.Mock).mockResolvedValue([
+                { title: 'Dune', pid: 'vod-b', series: 1, episode: 2 },
+                { title: 'Dune', pid: 'vod-a', series: 1, episode: 1 },
+            ]);
+            const res = await request(app).get('/search').query({ q: 'dune' });
+            expect(res.body.map((r: any) => r.pid)).toEqual(['vod-a', 'vod-b', 'b012345']);
+            expect(vodArrService.search).toHaveBeenCalledWith(expect.objectContaining({ q: 'dune', explodeSeries: true }));
+
+            (vodArrService.search as jest.Mock).mockRejectedValue(new Error('db down'));
+            const failed = await request(app).get('/search').query({ q: 'dune' });
+            expect(failed.status).toBe(200);
+            expect(failed.body.map((r: any) => r.pid)).toEqual(['b012345']);
         });
     });
 

@@ -19,6 +19,7 @@ import { LogLine, LogLineLevel } from '../types/LogLine';
 import { QueueEntry } from '../types/QueueEntry';
 import { isInsideDirectory, isValidPid, sanitiseFileName } from '../utils/security';
 import { convertToMB, copyWithFallbackAsync, getETA } from '../utils/Utils';
+import vodDownloadFacade from './vodDownloadFacade';
 
 const GEOLOCATION_HINT =
     'The BBC rejected this request because of where it came from. iPlayer only works from a UK IP address, ' +
@@ -40,7 +41,11 @@ export const knownProblemHint = (text: string): string | undefined => {
 };
 
 class DownloadFacade {
-    async download(pid: string): Promise<ChildProcess> {
+    async download(pid: string): Promise<ChildProcess | undefined> {
+        // VOD jobs share this queue and lifecycle but are carried out by their own facade
+        if (queueService.getFromQueue(pid)?.vod) {
+            return vodDownloadFacade.start(pid);
+        }
         const pidDir: string = await this.#createPidDirectory(pid);
         const service: AbstractDownloadService = await this.#getService();
         const process: ChildProcess = await service.download(pid, pidDir);

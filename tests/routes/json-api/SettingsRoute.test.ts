@@ -20,6 +20,8 @@ const mockedConfigFormValidator: jest.Mocked<ConfigFormValidator> = {
     directoryExists: jest.fn(),
     isNumber: jest.fn(),
     matchesRegex: jest.fn(),
+    validateVod: jest.fn(),
+    ffmpegRuns: jest.fn(),
 };
 jest.mock('../../../server/validators/ConfigFormValidator', () => ({
     ConfigFormValidator: jest.fn(() => mockedConfigFormValidator),

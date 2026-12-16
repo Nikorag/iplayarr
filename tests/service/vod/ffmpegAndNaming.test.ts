@@ -21,6 +21,13 @@ describe('buildFfmpegArgs', () => {
         expect(headers).toBe('Authorization: Basic abc\r\n');
     });
 
+    it('passes a configured proxy to ffmpeg before the input, and only then', () => {
+        const withProxy = buildFfmpegArgs({ ...base, proxy: 'http://gluetun:8888' });
+        expect(withProxy[withProxy.indexOf('-http_proxy') + 1]).toBe('http://gluetun:8888');
+        expect(withProxy.indexOf('-http_proxy')).toBeLessThan(withProxy.indexOf('-i'));
+        expect(buildFfmpegArgs(base)).not.toContain('-http_proxy');
+    });
+
     it('keeps subtitles only for Matroska', () => {
         expect(buildFfmpegArgs({ ...base, subtitles: true })).toContain('0:s?');
         expect(buildFfmpegArgs(base)).not.toContain('0:s?');

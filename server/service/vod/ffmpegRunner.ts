@@ -10,6 +10,8 @@ export interface FfmpegJob {
     format: string;
     headers?: Record<string, string>;
     userAgent?: string;
+    /** http(s) proxy for every request ffmpeg makes */
+    proxy?: string;
     /** Keep subtitle tracks (only sensible for Matroska) */
     subtitles: boolean;
 }
@@ -26,6 +28,7 @@ export function buildFfmpegArgs(job: FfmpegJob): string[] {
         // Only ever speak http(s): no file:, concat:, data: or other protocols a hostile playlist could name
         '-protocol_whitelist', 'http,https,tcp,tls,crypto',
         '-user_agent', job.userAgent ?? 'iPlayarr',
+        ...(job.proxy ? ['-http_proxy', job.proxy] : []),
         ...(headerBlock ? ['-headers', headerBlock] : []),
         // Survive dropped connections and servers that close idle sockets
         '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '10',

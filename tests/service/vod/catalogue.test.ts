@@ -71,6 +71,16 @@ describe('source management', () => {
         expect(row.secret).not.toMatch(/SUPERSECRET|hunter2|h\.example/);
     });
 
+    it('validates and stores a per-source proxy', async () => {
+        await expect(sourceService.create({ name: 'P', type: 'm3u', url: 'http://h.example/l.m3u', config: { proxy: 'socks5://x:1' } as any })).rejects.toMatchObject({ fields: { proxy: expect.any(String) } });
+        await expect(sourceService.create({ name: 'P', type: 'm3u', url: 'http://h.example/l.m3u', config: { proxy: 'http://u:p@x:1' } as any })).rejects.toMatchObject({ fields: { proxy: expect.stringMatching(/username or password/) } });
+
+        const source = await sourceService.create({ name: 'P', type: 'm3u', url: 'http://h.example/l.m3u', config: { proxy: ' http://gluetun:8888 ' } as any });
+        expect((await sourceService.load(source.id))!.config.proxy).toBe('http://gluetun:8888');
+        await sourceService.update(source.id, { config: { proxy: '' } as any });
+        expect((await sourceService.load(source.id))!.config.proxy).toBeUndefined();
+    });
+
     it('keeps the stored password when an edit leaves it blank', async () => {
         const source = await sourceService.create({ name: 'A', type: 'xtream', url: 'http://h:8080/get.php?username=u&password=p', password: undefined });
         expect((await sourceService.load(source.id))!.secret).toMatchObject({ url: 'http://h:8080', username: 'u', password: 'p' });

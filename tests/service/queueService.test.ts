@@ -105,6 +105,61 @@ describe('queueService', () => {
         });
     });
 
+    describe('pausing', () => {
+        afterEach(async () => {
+            await queueService.resumeQueue();
+        });
+
+        it('holds waiting downloads while the queue is paused, and starts them on resume', async () => {
+            queueService.pauseQueue();
+            queueService.addToQueue('aaaaaaa1', 'One', VideoType.TV);
+            await queueService.moveQueue();
+            expect(downloadFacade.download).not.toHaveBeenCalled();
+            expect(statuses()).toEqual([['aaaaaaa1', QueueEntryStatus.QUEUED]]);
+            expect(queueService.isPaused()).toBe(true);
+
+            await queueService.resumeQueue();
+            expect(downloadFacade.download).toHaveBeenCalledWith('aaaaaaa1');
+            expect(queueService.isPaused()).toBe(false);
+        });
+
+        it('leaves a download that is already running alone when the queue is paused', async () => {
+            queueService.addToQueue('aaaaaaa1', 'One', VideoType.TV);
+            await queueService.moveQueue();
+            queueService.pauseQueue();
+            expect(statuses()).toEqual([['aaaaaaa1', QueueEntryStatus.DOWNLOADING]]);
+        });
+
+        it('skips a paused download, runs the next, and picks the paused one up again on resume', async () => {
+            queueService.pauseQueue();
+            queueService.addToQueue('aaaaaaa1', 'One', VideoType.TV);
+            queueService.addToQueue('aaaaaaa2', 'Two', VideoType.TV);
+            expect(queueService.pauseItem('aaaaaaa1')).toBe(true);
+            await queueService.resumeQueue();
+            expect(statuses()).toEqual([
+                ['aaaaaaa2', QueueEntryStatus.DOWNLOADING],
+                ['aaaaaaa1', QueueEntryStatus.PAUSED],
+            ]);
+
+            queueService.removeFromQueue('aaaaaaa2');
+            await queueService.moveQueue();
+            expect(downloadFacade.download).toHaveBeenCalledTimes(1);
+
+            expect(queueService.resumeItem('aaaaaaa1')).toBe(true);
+            await queueService.moveQueue();
+            expect(downloadFacade.download).toHaveBeenCalledWith('aaaaaaa1');
+        });
+
+        it('only pauses downloads that have not started, and only resumes paused ones', async () => {
+            queueService.addToQueue('aaaaaaa1', 'One', VideoType.TV);
+            await queueService.moveQueue();
+            expect(queueService.pauseItem('aaaaaaa1')).toBe(false); // running
+            expect(queueService.pauseItem('nothere1')).toBe(false);
+            expect(queueService.resumeItem('aaaaaaa1')).toBe(false); // not paused
+            expect(statuses()).toEqual([['aaaaaaa1', QueueEntryStatus.DOWNLOADING]]);
+        });
+    });
+
     describe('moveQueue', () => {
         it('starts each download exactly once when many are grabbed in a burst', async () => {
             (configService.getParameter as jest.Mock).mockResolvedValue('3');

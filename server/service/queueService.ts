@@ -18,6 +18,10 @@ let queue: QueueEntry[] = [];
 // grabs each saw the same entry as "queued" and started it again, downloading one episode several times over.
 let moving: Promise<void> = Promise.resolve();
 
+// While paused, nothing new is started. Downloads already running carry on to the end. Not kept across restarts, as the
+// queue itself isn't either.
+let queuePaused = false;
+
 const isActive = ({ status }: QueueEntry) => status == QueueEntryStatus.DOWNLOADING;
 const isIdle = ({ status }: QueueEntry) => status == QueueEntryStatus.QUEUED;
 
@@ -26,7 +30,7 @@ async function startQueuedDownloads(): Promise<void> {
     const activeLimit = isNaN(configuredLimit) || configuredLimit < 1 ? 1 : configuredLimit;
 
     loggingService.debug(`moveQueue: activeLimit=${activeLimit}, queued=${queue.length}`);
-    while (queue.filter(isActive).length < activeLimit) {
+    while (!queuePaused && queue.filter(isActive).length < activeLimit) {
         const next = queue.find(isIdle);
         if (!next) {
             break;
@@ -103,6 +107,39 @@ const queueService = {
             entry.details = { ...entry.details, ...details };
         }
         socketService.emit('queue', queue);
+    },
+
+    isPaused: (): boolean => queuePaused,
+
+    /** Stops new downloads from starting. Ones already running finish. */
+    pauseQueue: (): void => {
+        queuePaused = true;
+        loggingService.log('Queue paused: waiting downloads will not start until it is resumed');
+        socketService.emit('queue', queue);
+    },
+
+    resumeQueue: (): Promise<void> => {
+        queuePaused = false;
+        loggingService.log('Queue resumed');
+        return queueService.moveQueue();
+    },
+
+    /** Holds a download that has not started. Returns false if there is no such download, or it is already running. */
+    pauseItem: (pid: string): boolean => {
+        const entry = queue.find(({ pid: id }) => id == pid);
+        if (!entry || !isIdle(entry)) return false;
+        entry.status = QueueEntryStatus.PAUSED;
+        socketService.emit('queue', queue);
+        return true;
+    },
+
+    /** Lets a paused download start when its turn comes. Returns false if there is no such paused download. */
+    resumeItem: (pid: string): boolean => {
+        const entry = queue.find(({ pid: id }) => id == pid);
+        if (!entry || entry.status != QueueEntryStatus.PAUSED) return false;
+        entry.status = QueueEntryStatus.QUEUED;
+        queueService.moveQueue();
+        return true;
     },
 
     removeFromQueue: (pid: string): void => {

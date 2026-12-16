@@ -3,6 +3,7 @@ import {
     HttpStatusError,
     isUnreachableError,
     parseHttpUrl,
+    parseProxyUrl,
     redactUrl,
     safeRequest,
     scrubMessage,
@@ -177,5 +178,42 @@ describe('isUnreachableError', () => {
         expect(isUnreachableError(new HttpStatusError('broken', 500))).toBe(false);
         expect(isUnreachableError(new UnsafeUrlError('refused address'))).toBe(false);
         expect(isUnreachableError(new Error('The provider returned a web page'))).toBe(false);
+    });
+});
+
+describe('proxy support', () => {
+    it('sends plain http requests through the proxy, using the absolute URL', async () => {
+        const proxy = await startServer((_req, res) => {
+            res.setHeader('Content-Type', 'text/plain');
+            res.end('via proxy');
+        });
+        try {
+            const response = await safeRequest('http://provider.example/list.m3u', { policy: { proxy: proxy.origin } });
+            expect(response.status).toBe(200);
+            expect(proxy.hits).toHaveLength(1);
+            expect(proxy.hits[0].url).toBe('http://provider.example/list.m3u');
+            response.stream.destroy();
+        } finally {
+            await proxy.close();
+        }
+    });
+
+    it('does not use a proxy unless one is configured', async () => {
+        const direct = await startServer((_req, res) => { res.end('direct'); });
+        try {
+            const host = new URL(direct.origin).hostname;
+            const response = await safeRequest(`${direct.origin}/x`, { policy: { trustedHosts: [host] } });
+            expect(direct.hits[0].url).toBe('/x');
+            response.stream.destroy();
+        } finally {
+            await direct.close();
+        }
+    });
+
+    it('only accepts http(s) proxy addresses without credentials', () => {
+        expect(parseProxyUrl('http://gluetun:8888').hostname).toBe('gluetun');
+        expect(() => parseProxyUrl('socks5://gluetun:1080')).toThrow(UnsafeUrlError);
+        expect(() => parseProxyUrl('not a url')).toThrow(UnsafeUrlError);
+        expect(() => parseProxyUrl('http://user:pass@gluetun:8888')).toThrow(/username or password/);
     });
 });

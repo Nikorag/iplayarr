@@ -45,6 +45,14 @@
         />
         <SelectInput v-model="enabledValue" name="Enabled" tooltip="A disabled source is not searched or synchronised, but nothing is deleted." :options="enabledOptions" />
 
+        <TextInput
+            v-model="form.config.proxy"
+            name="Proxy"
+            tooltip="Optional http(s) proxy for everything fetched from this source, such as a VPN exit in the provider's country, e.g. http://gluetun:8888. Leave blank to connect directly. Addresses with a username or password are not supported."
+            placeholder="http://host:port"
+            :error="errors.proxy"
+        />
+
         <legend class="sub">Synchronisation</legend>
         <SelectInput v-model="autoValue" name="Automatic sync" tooltip="Include this source in scheduled synchronisations." :options="enabledOptions" />
         <TextInput
@@ -116,6 +124,7 @@ const form = ref({
     config: {
         autoSync: props.source?.config.autoSync ?? true,
         syncIntervalHours: props.source?.config.syncIntervalHours ?? 0,
+        proxy: props.source?.config.proxy ?? '',
         includeSeries: props.source?.config.includeSeries ?? true,
         includeAmbiguous: props.source?.config.includeAmbiguous ?? false,
     },

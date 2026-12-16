@@ -65,3 +65,26 @@ export function makeSampleMp4(): Buffer {
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=duration=2', '-c:v', 'mpeg4', '-c:a', 'aac', '-shortest', file]);
     return fs.readFileSync(file);
 }
+
+/** A tiny real MP4 with two text subtitle tracks (English, Polish) */
+export function makeSampleMp4WithSubtitles(): Buffer {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-sample-'));
+    const srt = (name: string, text: string) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, `1\n00:00:00,100 --> 00:00:01,500\n${text}\n\n`);
+        return file;
+    };
+    const english = srt('eng.srt', 'Hello');
+    const polish = srt('pol.srt', 'Czesc');
+    const file = path.join(dir, 'sample.mp4');
+    execFileSync('ffmpeg', [
+        '-v', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=duration=2',
+        '-i', english, '-i', polish,
+        '-map', '0:v', '-map', '1:a', '-map', '2:0', '-map', '3:0',
+        '-c:v', 'mpeg4', '-c:a', 'aac', '-c:s', 'mov_text',
+        '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol',
+        '-shortest', file,
+    ]);
+    return fs.readFileSync(file);
+}

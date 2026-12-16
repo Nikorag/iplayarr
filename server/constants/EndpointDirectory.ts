@@ -7,6 +7,7 @@ import AddFileEndpoint from '../endpoints/sabnzbd/AddFileEndpoint';
 import ConfigEndpoint from '../endpoints/sabnzbd/ConfigEndpoint';
 import DownloadNZBEndpoint from '../endpoints/sabnzbd/DownloadNZBEndpoint';
 import HistoryEndpoint from '../endpoints/sabnzbd/HistoryEndpoint';
+import PauseQueueEndpoint, { ResumeQueueEndpoint } from '../endpoints/sabnzbd/PauseQueueEndpoint';
 import QueueEndpoint from '../endpoints/sabnzbd/QueueEndpoint';
 import VersionEndpoint from '../endpoints/sabnzbd/VersionEndpoint';
 
@@ -23,6 +24,8 @@ export const GenericEndpointDirectory: EndpointDirectory = {
 export const SabNZBDEndpointDirectory: EndpointDirectory = {
     ...GenericEndpointDirectory,
     queue: QueueEndpoint,
+    pause: PauseQueueEndpoint,
+    resume: ResumeQueueEndpoint,
     get_config: ConfigEndpoint,
     history: HistoryEndpoint,
     version: VersionEndpoint,

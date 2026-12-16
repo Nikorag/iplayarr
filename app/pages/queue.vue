@@ -1,10 +1,12 @@
 <template>
     <SettingsPageToolbar
-        :icons="['delete', 'filter']"
+        :icons="['pause', 'delete', 'filter']"
+        :paused="queuePaused"
         delete-label="Remove"
         :filter-options="filterOptions"
         :selected-filter="filter"
         :filter-enabled="filter !== 'All'"
+        @toggle-pause="togglePause"
         @delete-queue-item="deleteItems"
         @select-filter="selectFilter"
     />
@@ -30,6 +32,12 @@ const queueTable = ref(null);
 const apps = ref([]);
 provide('apps', apps);
 
+const queuePaused = ref(false);
+const togglePause = async () => {
+    const { paused } = (await ipFetch(`json-api/queue/${queuePaused.value ? 'resume' : 'pause'}`, 'PUT')).data;
+    queuePaused.value = paused;
+};
+
 const filterOptions = ref(['All', 'In Progress', 'Queued', 'Complete']);
 const filter = ref('All');
 
@@ -39,6 +47,7 @@ const selectFilter = (option) => {
 
 onMounted(async () => {
     apps.value = (await ipFetch('json-api/apps')).data;
+    queuePaused.value = (await ipFetch('json-api/queue/state')).data.paused;
 });
 
 const deleteItems = async () => {

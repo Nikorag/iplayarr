@@ -15,7 +15,7 @@ import vodDownloadService from '../../../server/service/vod/vodDownloadService';
 import { IplayarrParameter } from '../../../server/types/IplayarrParameters';
 import { QueueEntryStatus } from '../../../server/types/responses/sabnzbd/QueueResponse';
 import { closeDb, freshDb } from '../../helpers/vodDb';
-import { ffmpegAvailable, Fixture, makeSampleMp4, serveBytes, startServer } from '../../helpers/vodServer';
+import { ffmpegAvailable, Fixture, makeSampleMp4, makeSampleMp4WithSubtitles, serveBytes, startServer } from '../../helpers/vodServer';
 
 jest.mock('../../../server/db/database', () => ({
     getDatabase: () => Promise.resolve(jest.requireActual('../../helpers/vodDb').currentDb()),
@@ -29,6 +29,8 @@ let sample: Buffer;
 let complete: string;
 let download: string;
 let mode: 'ok' | 'expired-first' = 'ok';
+let withSubtitles = false;
+let subtitled: Buffer;
 let sourceItemId: string;
 let generation = 0;
 
@@ -44,6 +46,7 @@ const walk = (dir: string): string[] =>
 
 beforeAll(async () => {
     sample = hasFfmpeg ? makeSampleMp4() : Buffer.alloc(1000, 1);
+    subtitled = hasFfmpeg ? makeSampleMp4WithSubtitles() : sample;
     server = await startServer((req, res) => {
         const url = new URL(req.url!, 'http://x');
         if (url.pathname === '/list.m3u') {
@@ -64,7 +67,7 @@ beforeAll(async () => {
                 res.statusCode = 403;
                 return void res.end('expired');
             }
-            return serveBytes(req, res, sample);
+            return serveBytes(req, res, withSubtitles ? subtitled : sample);
         }
         res.statusCode = 404;
         res.end();
@@ -75,6 +78,7 @@ afterAll(() => server.close());
 beforeEach(async () => {
     freshDb();
     mode = 'ok';
+    withSubtitles = false;
     generation = 0;
     server.hits.length = 0;
     complete = fs.mkdtempSync(path.join(os.tmpdir(), 'iplayarr-complete-'));
@@ -167,6 +171,24 @@ describe('STRM mode', () => {
         expect(entry.status).toBe(QueueEntryStatus.COMPLETE);
         expect(server.hits.some((h) => h.method === 'GET' && h.url.startsWith('/generated/') && h.headers.range)).toBe(true);
         expect(server.hits.map((h) => h.method)).not.toContain('HEAD');
+    });
+
+    it('saves text subtitles from the source as SRT files beside the video', async () => {
+        withSubtitles = true;
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        const dir = path.join(complete, 'Movies', 'My.Film.2020');
+        expect(fs.readdirSync(dir).sort()).toEqual(['My.Film.2020.eng.srt', 'My.Film.2020.mp4', 'My.Film.2020.pol.srt']);
+        expect(fs.readFileSync(path.join(dir, 'My.Film.2020.pol.srt'), 'utf-8')).toContain('Czesc');
+        expect(walk(download)).toEqual([]);
+        const [entry] = await historyService.getHistory();
+        expect(entry.status).toBe(QueueEntryStatus.COMPLETE);
+    });
+
+    it('writes no subtitle files when the source has none', async () => {
+        await vodDownloadService.enqueue(sourceItemId);
+        await waitForQueueToEmpty();
+        expect(fs.readdirSync(path.join(complete, 'Movies', 'My.Film.2020'))).toEqual(['My.Film.2020.mp4']);
     });
 
     it('refuses to overwrite an existing file and leaves nothing partial', async () => {

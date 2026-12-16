@@ -3,11 +3,13 @@ import { formatBytes } from '../../../utils/formatters';
 export enum QueueStatus {
     DOWNLOADING = 'Downloading',
     IDLE = 'Idle',
+    PAUSED = 'Paused',
 }
 
 export enum QueueEntryStatus {
     DOWNLOADING = 'Downloading',
     QUEUED = 'Queued',
+    PAUSED = 'Paused',
     FORWARDED = 'Forwarded',
     COMPLETE = 'Complete',
     CANCELLED = 'Cancelled',

@@ -139,6 +139,7 @@ class VodDownloadFacade {
                 outputFile: outputFile(),
                 format: container.format,
                 headers: resolved.headers,
+                proxy: target.source.config.proxy || undefined,
                 subtitles: container.extension === 'mkv',
             });
             const live = queueService.getFromQueue(pid);

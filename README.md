@@ -349,6 +349,10 @@ The VOD catalogue is also searchable by Sonarr and Radarr through the iPlayarr i
 - **Grab:** a grab goes through the normal queue and shows in the SABnzbd queue and history. Grabs from Sonarr/Radarr **always use FFmpeg**, whatever the global VOD mode, because they can only import real video files. The file is saved flat in the complete directory as `<release name>.mkv` (or `.mp4`) and reported to them with its real path. If the source has gone by the time of the grab, or the download fails, it is reported as failed so they can look elsewhere.
 - Downloads started from the iPlayarr web UI are not shown to Sonarr/Radarr.
 
+### Proxy per source
+
+A source can have its own **Proxy** (in the source's settings), an `http://` or `https://` address such as `http://gluetun:8888`. Everything fetched from that source goes through it: catalogue syncs, connection tests, playback checks, managed STRM streaming and FFmpeg downloads. This is useful for providers that only serve one country, as each source can use its own VPN exit. Leave it blank to connect directly. Proxy addresses with a username or password are refused, because source settings are shown in the browser. A proxy resolves provider hostnames itself, so the private-network checks on resolved addresses cannot apply to proxied sources.
+
 ### How sources are recognised
 
 - **M3U**: standard and extended playlists are read as a stream (so large playlists are fine), with any line ending, a BOM, Unicode titles, quoted or bare attributes and missing metadata. Live TV is filtered out: entries are scored on the URL path (`/movie/`, `/series/`, `/live/`), file extension, `#EXTINF` duration, `group-title`, `tvg-id` and season/episode numbering. No single signal decides (a `.mp4` can be a looping channel, VOD often has no extension). Entries that remain unclear are skipped by default (there is a per-source option to include them), and the score and reasons are stored with every item.

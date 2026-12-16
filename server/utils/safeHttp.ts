@@ -1,7 +1,9 @@
 import axios from 'axios';
 import dns from 'dns';
 import http from 'http';
+import { HttpProxyAgent } from 'http-proxy-agent';
 import https from 'https';
+import { HttpsProxyAgent } from 'https-proxy-agent';
 import net from 'net';
 import { Readable } from 'stream';
 
@@ -27,6 +29,8 @@ export interface UrlPolicy {
     trustedHosts?: string[];
     /** Allow every private (RFC1918/loopback/ULA) address. Link-local, metadata and reserved ranges stay blocked. */
     allowPrivate?: boolean;
+    /** Route requests through this http(s) proxy (e.g. a VPN exit for a region-locked provider) */
+    proxy?: string;
 }
 
 export type AddressClass = 'public' | 'private' | 'blocked';
@@ -111,10 +115,37 @@ export function guardedLookup(policy: UrlPolicy): net.LookupFunction {
     };
 }
 
-export const agentsFor = (policy: UrlPolicy) => ({
-    httpAgent: new http.Agent({ lookup: guardedLookup(policy), keepAlive: false }),
-    httpsAgent: new https.Agent({ lookup: guardedLookup(policy), keepAlive: false }),
-});
+/**
+ * Checks a proxy address typed in by the administrator. Credentials are refused because source settings are shown in
+ * the browser: a proxy that needs a login should be reached through its own network instead.
+ */
+export function parseProxyUrl(raw: string): URL {
+    let url: URL;
+    try {
+        url = new URL(raw.trim());
+    } catch {
+        throw new UnsafeUrlError('The proxy address is not valid');
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new UnsafeUrlError('The proxy must be an http:// or https:// address');
+    }
+    if (!url.hostname) throw new UnsafeUrlError('The proxy address has no host');
+    if (url.username || url.password) throw new UnsafeUrlError('Proxy addresses with a username or password are not supported');
+    return url;
+}
+
+export const agentsFor = (policy: UrlPolicy) => {
+    if (policy.proxy) {
+        // The proxy resolves the destination itself, so only its own address is looked up here (it is the
+        // administrator's own choice, like a trusted host)
+        const proxy = parseProxyUrl(policy.proxy).toString();
+        return { httpAgent: new HttpProxyAgent(proxy), httpsAgent: new HttpsProxyAgent(proxy) };
+    }
+    return {
+        httpAgent: new http.Agent({ lookup: guardedLookup(policy), keepAlive: false }),
+        httpsAgent: new https.Agent({ lookup: guardedLookup(policy), keepAlive: false }),
+    };
+};
 
 const SENSITIVE_PARAM = /^(token|access_token|auth|key|apikey|api_key|password|pass|pwd|secret|sig|signature|bearer|username|user)$/i;
 

@@ -19,6 +19,7 @@ import { QualityProfile, qualityProfiles } from '../types/QualityProfiles';
 import { IPlayerProgramMetadata } from '../types/responses/IPlayerMetadataResponse';
 import { Synonym } from '../types/Synonym';
 import { getBasePath } from './basePath';
+import { sonarrNumbering } from './episodeNumbering';
 
 const removeUnsafeCharsRegex = /[^a-zA-Z0-9\s\\/._-]/g;
 
@@ -46,9 +47,11 @@ export async function createNZBName(result: IPlayerSearchResult | IPlayerDetails
     const qualityProfile = await getQualityProfile();
     const title = result.title.trim();
 
+    const numbering = sonarrNumbering(result, synonym);
+    const numbered = numbering.season != null && numbering.episode != null;
     let season: string | undefined = undefined;
-    if (result.series != null && result.episode != null) {
-        season = (result.series + (synonym?.seasonOffset ?? 0)).toString().padStart(2, '0');
+    if (numbered) {
+        season = numbering.season!.toString().padStart(2, '0');
     } else {
         if (result.type == VideoType.TV && synonym?.seasonOffset && synonym.seasonOffset > 0) {
             season = (synonym.seasonOffset).toString().padStart(2, '0');
@@ -61,8 +64,8 @@ export async function createNZBName(result: IPlayerSearchResult | IPlayerDetails
         title: title.replaceAll(removeUnsafeCharsRegex, ''),
         season,
         episode:
-            result.series != null && result.episode != null
-                ? result.episode.toString().padStart(2, '0')
+            numbered
+                ? numbering.episode!.toString().padStart(2, '0')
                 : result.type == VideoType.TV
                     ? '00'
                     : undefined,

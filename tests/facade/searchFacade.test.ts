@@ -72,6 +72,31 @@ describe('SearchFacade', () => {
     expect(results[0].series).toBe(50);
   });
 
+  it('should apply season rules and pinned episodes when filtering by season and episode', async () => {
+    const synonym = {
+      id: '1',
+      from: 'Spin Off',
+      target: 'Test Show',
+      exemptions: '',
+      seasonRules: [{ series: 2, season: 2, episodeOffset: 13 }],
+      pinnedEpisodes: [{ pid: 'special1', season: 0, episode: 1 }],
+    };
+    const all = [
+      { title: 'Test Show', pid: 'a', series: 2, episode: 1, pubDate: new Date(0) } as IPlayerSearchResult,
+      { title: 'Test Show', pid: 'b', series: 2, episode: 14, pubDate: new Date(0) } as IPlayerSearchResult,
+      { title: 'Test Show', pid: 'special1', pubDate: new Date(0) } as IPlayerSearchResult,
+    ];
+    (configService.getParameter as jest.Mock).mockResolvedValue('true');
+    (synonymService.getSynonym as jest.Mock).mockResolvedValue(synonym);
+    (CacheService.prototype.get as jest.Mock).mockResolvedValue(undefined);
+    (nativeSearchService.search as jest.Mock).mockResolvedValue(all);
+    (nativeSearchService.processCompletedSearch as jest.Mock).mockImplementation((results) => results);
+
+    expect((await searchFacade.search('Spin Off', 2, 14)).map(({ pid }) => pid)).toEqual(['a']);
+    expect((await searchFacade.search('Spin Off', 2, 27)).map(({ pid }) => pid)).toEqual(['b']);
+    expect((await searchFacade.search('Spin Off', 0, 1)).map(({ pid }) => pid)).toEqual(['special1']);
+  });
+
   it('should use cached results if available', async () => {
     (configService.getParameter as jest.Mock).mockResolvedValue('true');
     (synonymService.getSynonym as jest.Mock).mockResolvedValue(undefined);

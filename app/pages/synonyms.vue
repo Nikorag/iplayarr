@@ -14,6 +14,12 @@
                 <span v-if="item.seasonOffset" :class="['pill', 'success']">
                     Season: {{item.seasonOffset > 0 ? '+' : ''}}{{ item.seasonOffset }}
                 </span>
+                <span v-if="item.seasonRules?.length" :class="['pill', 'success']">
+                    {{ item.seasonRules.length }} season {{ item.seasonRules.length == 1 ? 'rule' : 'rules' }}
+                </span>
+                <span v-if="item.pinnedEpisodes?.length" :class="['pill', 'success']">
+                    {{ item.pinnedEpisodes.length }} pinned
+                </span>
                 <span v-if="item.filenameOverride" :class="['pill', 'success']">
                     {{ item.filenameOverride }}
                 </span>
@@ -67,7 +73,10 @@ const openForm = (synonym, inputApp) => {
 
 const saveSynonym = async (synonym) => {
     const method = synonym.id ? 'PUT' : 'POST';
-    await ipFetch('json-api/synonym', method, synonym);
+    const { ok, data } = await ipFetch('json-api/synonym', method, synonym);
+    if (!ok) {
+        dialogService.alert('Can\'t Save', data?.statusMessage || data?.message || 'The synonym could not be saved');
+    }
     refreshSynonyms();
 };
 

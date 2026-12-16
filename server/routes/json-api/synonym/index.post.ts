@@ -1,10 +1,15 @@
-import { defineEventHandler, readBody } from 'h3';
+import { createError, defineEventHandler, readBody } from 'h3';
 
 import synonymService from '../../../service/synonymService';
-import { Synonym } from '../../../types/Synonym';
+import { synonymForClient, synonymFromRequest } from '../../../utils/episodeNumbering';
 
 export default defineEventHandler(async (event) => {
-    const synonym: Synonym = await readBody(event);
+    let synonym;
+    try {
+        synonym = synonymFromRequest(await readBody(event));
+    } catch (error: any) {
+        throw createError({ statusCode: 400, statusMessage: error.message });
+    }
     await synonymService.addSynonym(synonym);
-    return synonymService.getAllSynonyms();
+    return (await synonymService.getAllSynonyms()).map(synonymForClient);
 });

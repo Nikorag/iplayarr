@@ -24,6 +24,9 @@ const expressApp = nodeApp([
     ['get', '/lookup/:appId', lookup],
 ]);
 
+// The list also carries each synonym's rules written as the text the form edits
+const withText = (synonyms: any[]) => synonyms.map((synonym) => ({ ...synonym, seasonRulesText: '', pinnedEpisodesText: '' }));
+
 describe('Synonym and Lookup Routes', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -36,7 +39,7 @@ describe('Synonym and Lookup Routes', () => {
 
             const res = await request(expressApp).get('/');
             expect(res.status).toBe(200);
-            expect(res.body).toEqual(synonyms);
+            expect(res.body).toEqual(withText(synonyms));
         });
     });
 
@@ -51,7 +54,7 @@ describe('Synonym and Lookup Routes', () => {
             const res = await request(expressApp).post('/').send(synonym);
             expect(synonymService.addSynonym).toHaveBeenCalledWith(synonym);
             expect(res.status).toBe(200);
-            expect(res.body).toEqual(updatedSynonyms);
+            expect(res.body).toEqual(withText(updatedSynonyms));
         });
     });
 
@@ -66,7 +69,31 @@ describe('Synonym and Lookup Routes', () => {
             const res = await request(expressApp).put('/').send(synonym);
             expect(synonymService.updateSynonym).toHaveBeenCalledWith(synonym);
             expect(res.status).toBe(200);
-            expect(res.body).toEqual(updatedSynonyms);
+            expect(res.body).toEqual(withText(updatedSynonyms));
+        });
+    });
+
+    describe('rules', () => {
+        const base = { id: 'x', from: 'Show', target: 'Show', exemptions: '' };
+
+        it('saves rules sent as text', async () => {
+            (synonymService.addSynonym as jest.Mock).mockResolvedValue(undefined);
+            (synonymService.getAllSynonyms as jest.Mock).mockResolvedValue([]);
+
+            const res = await request(expressApp).post('/').send({ ...base, seasonRulesText: 'S2 -> S2 +13', pinnedEpisodesText: 'm002d3lr -> S00E01' });
+            expect(res.status).toBe(200);
+            expect(synonymService.addSynonym).toHaveBeenCalledWith({
+                ...base,
+                seasonRules: [{ series: 2, season: 2, episodeOffset: 13 }],
+                pinnedEpisodes: [{ pid: 'm002d3lr', season: 0, episode: 1 }],
+            });
+        });
+
+        it('refuses rules that make no sense, saving nothing', async () => {
+            const res = await request(expressApp).put('/').send({ ...base, seasonRulesText: 'nonsense' });
+            expect(res.status).toBe(400);
+            expect(res.body.statusMessage ?? res.text).toMatch(/isn't a season rule/);
+            expect(synonymService.updateSynonym).not.toHaveBeenCalled();
         });
     });
 
@@ -81,7 +108,7 @@ describe('Synonym and Lookup Routes', () => {
             const res = await request(expressApp).delete('/').send({ id });
             expect(synonymService.removeSynonym).toHaveBeenCalledWith(id);
             expect(res.status).toBe(200);
-            expect(res.body).toEqual(updatedSynonyms);
+            expect(res.body).toEqual(withText(updatedSynonyms));
         });
     });
 

@@ -231,6 +231,24 @@ describe('Utils', () => {
                 ).resolves.toBe('Thats.a.Title.S01E02.WEBDL.720p-BBC');
             });
 
+            it('names an episode by the synonym season rule', async () => {
+                await expect(
+                    Utils.createNZBName(
+                        { title: synonym.target, pid: 'm001', type: VideoType.TV, series: 2, episode: 1 },
+                        { ...synonym, seasonRules: [{ series: 2, season: 2, episodeOffset: 13 }] }
+                    )
+                ).resolves.toBe('Syno-Nym.Bus.S02E14.WEBDL.720p-BBC');
+            });
+
+            it('names a pinned programme as pinned, even when iPlayer gives it no numbers', async () => {
+                await expect(
+                    Utils.createNZBName(
+                        { title: synonym.target, pid: 'm002d3lr', type: VideoType.TV },
+                        { ...synonym, pinnedEpisodes: [{ pid: 'm002d3lr', season: 0, episode: 1 }] }
+                    )
+                ).resolves.toBe('Syno-Nym.Bus.S00E01.WEBDL.720p-BBC');
+            });
+
             it('synonym replaces title when title matches target', async () => {
                 await expect(
                     Utils.createNZBName(

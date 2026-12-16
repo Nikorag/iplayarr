@@ -245,6 +245,15 @@ If downloads finish but Sonarr or Radarr can't import them (they sit in the comp
 To access the web frontend, visit `http://Your_Docker_Host:4404`.
 From here, you can manage settings, view logs, and monitor downloads.
 
+### Synonyms and episode numbering
+
+**Synonyms** (in the web UI) map the name Sonarr/Radarr search for onto iPlayer's, and fix numbering that doesn't line up. Besides the **Season Offset** (iPlayer's series *n* is season *n + offset*), a synonym can have:
+
+- **Season Rules**, for when episode numbers differ too. `S2 -> S2 +13` means iPlayer's series 2 is season 2 in Sonarr and every episode number is 13 higher (iPlayer's series 2 episode 1 is Sonarr's S02E14). Separate several rules with `;`. A rule wins over the season offset for the series it names.
+- **Pinned Episodes**, to choose the numbering of single programmes: `m002d3lr -> S00E01` (the programme id is in the iPlayer address, and a pasted address works too). A pinned programme wins over everything else, and works even for programmes iPlayer gives no series or episode number.
+
+Both apply to searches (so Sonarr finds the right episode) and to the release names iPlayarr gives. Through the API (`/json-api/synonym`) the rules can also be sent as lists: `seasonRules: [{ series, season, episodeOffset }]` and `pinnedEpisodes: [{ pid, season, episode }]`.
+
 ### Pausing downloads
 
 On the **Queue** page, **Pause Queue** stops new downloads from starting, and the pause button on a waiting download holds just that one (it shows as *Paused* until resumed). The same works over the SABnzbd API, which Sonarr and Radarr can't send themselves:

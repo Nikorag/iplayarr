@@ -39,6 +39,18 @@
             placeholder="0"
             type-override="number"
         />
+        <TextInput
+            v-model="form.seasonRulesText"
+            name="Season Rules"
+            tooltip="Per series, when episode numbers differ too (separate rules with ;). S2 -> S2 +13 means iPlayer's series 2 is season 2 in Sonarr, with every episode number 13 higher."
+            placeholder="S2 -> S2 +13"
+        />
+        <TextInput
+            v-model="form.pinnedEpisodesText"
+            name="Pinned Episodes"
+            tooltip="Choose the season and episode for single programmes (separate with ;). The programme id is in its iPlayer address. These win over everything else."
+            placeholder="m002d3lr -> S01E05"
+        />
     </IPlayarrModal>
 </template>
 
@@ -77,6 +89,8 @@ const form = ref({
     target: '',
     exemptions: '',
     seasonOffset: 0,
+    seasonRulesText: '',
+    pinnedEpisodesText: '',
 });
 
 const searchApp = ref({});

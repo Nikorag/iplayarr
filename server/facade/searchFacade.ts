@@ -8,6 +8,7 @@ import synonymService from '../service/synonymService';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { IPlayerSearchResult } from '../types/IPlayerSearchResult';
 import { Synonym } from '../types/Synonym';
+import { sonarrNumbering } from '../utils/episodeNumbering';
 import { removeLastFourDigitNumber } from '../utils/Utils';
 import scheduleFacade from './scheduleFacade';
 
@@ -78,12 +79,9 @@ class SearchFacade {
         episode?: number,
         synonym?: Synonym
     ) {
-        const offset = synonym?.seasonOffset ?? 0;
         return results.filter((result) => {
-            return (
-                (!season || (result.series != null && result.series + offset == season)) &&
-                (!episode || result.episode == episode)
-            );
+            const numbering = sonarrNumbering(result, synonym);
+            return (!season || numbering.season === season) && (!episode || numbering.episode === episode);
         });
     }
 

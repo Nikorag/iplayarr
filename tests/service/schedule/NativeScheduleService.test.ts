@@ -29,6 +29,29 @@ describe('NativeScheduleService', () => {
     });
 
     describe('refreshCache', () => {
+        it('only fetches details for pids that are not cached', async () => {
+            const channelPids = jest.spyOn(NativeScheduleService as any, 'getChannelPids').mockResolvedValue(['a', 'b']);
+            (Utils.getQualityProfile as jest.Mock).mockResolvedValue({ sizeFactor: 1 });
+            (configService.getParameter as jest.Mock).mockResolvedValue('24');
+            (Utils.splitArrayIntoChunks as jest.Mock).mockImplementation(pids => [pids]);
+            (iplayerDetailsService.details as jest.Mock).mockResolvedValue([{ pid: 'b', title: 'B' }]);
+            jest.spyOn(synonymService, 'getSynonym').mockResolvedValue(undefined);
+            (NativeSearchService.createSearchResult as jest.Mock).mockResolvedValue({ pid: 'x' });
+            NativeScheduleService.detailsCache.get = jest.fn(async (pid: string) => (pid === 'a' ? ({ pid: 'a', title: 'A' } as any) : undefined));
+            NativeScheduleService.detailsCache.set = jest.fn();
+            NativeScheduleService.scheduleCache.get = jest.fn().mockResolvedValue(undefined);
+            NativeScheduleService.scheduleCache.set = jest.fn();
+            NativeScheduleService.cacheTime.set = jest.fn();
+
+            await NativeScheduleService.refreshCache();
+
+            expect(iplayerDetailsService.details).toHaveBeenCalledWith(['b'], undefined);
+            expect(NativeScheduleService.detailsCache.set).toHaveBeenCalledWith('b', { pid: 'b', title: 'B' });
+            expect(NativeSearchService.createSearchResult).toHaveBeenCalledTimes(2);
+            channelPids.mockRestore();
+            NativeScheduleService.detailsCache.get = jest.fn();
+        });
+
         it('skips a non-forced refresh when one finished recently, but runs a forced one', async () => {
             const refresh = jest.spyOn(NativeScheduleService as any, 'getChannelPids').mockResolvedValue([]);
             (Utils.getQualityProfile as jest.Mock).mockResolvedValue({ sizeFactor: 1 });

@@ -10,7 +10,7 @@ import metricsService from '../service/metricsService';
 import queueService from '../service/queueService';
 import socketService from '../service/socketService';
 import catalogueService from '../service/vod/catalogueService';
-import { buildRemuxArgs, classifyFfmpegError, formatEta, ProgressTracker, spawnFfmpeg, spawnFfmpegWith } from '../service/vod/ffmpegRunner';
+import { buildRemuxArgs, classifyFfmpegError, formatEta, probeSubtitleStreams, ProgressTracker, spawnFfmpeg, spawnFfmpegWith, subtitleSuffix } from '../service/vod/ffmpegRunner';
 import { downloadSegments, HlsPlan, looksLikeHls, planHls, writeConcatList } from '../service/vod/hlsDownloader';
 import { getProvider } from '../service/vod/providers';
 import { policyFor } from '../service/vod/providers/policy';
@@ -26,6 +26,12 @@ import { copyWithFallbackAsync } from '../utils/Utils';
 
 const MAX_ATTEMPTS = 4;
 const RETRY_DELAYS_MS = [5000, 15000, 30000];
+
+interface SubtitleSidecar {
+    index: number;
+    file: string;
+    suffix: string;
+}
 
 type Target = NonNullable<Awaited<ReturnType<typeof catalogueService.getPlayTarget>>>;
 
@@ -141,14 +147,30 @@ class VodDownloadFacade {
             loggingService.log(pid, 'This stream is not plain HLS video (live, encrypted or fragmented), so it is downloaded in one go with ffmpeg');
         }
 
+        // Text subtitles inside the source are also saved as SRT files, which is what Sonarr and Radarr import. They are
+        // extra outputs of the download itself, so the media is only read once.
+        const sidecars = await this.#planSubtitles({ executable, inputUrl: resolved.url, headers: resolved.headers }, pid, workDir);
+        if (!queueService.getFromQueue(pid)) {
+            // Cancelled while looking for subtitles
+            await fs.rm(workDir, { recursive: true, force: true });
+            metricsService.recordDownload('cancelled');
+            return;
+        }
+        const MAX_SIDECAR_ATTEMPTS = 2;
+
         const launch = (attempt: number): void => {
+            // A subtitle stream that ffmpeg can't convert must never cost the video, so later attempts go without them
+            const withSidecars = attempt <= MAX_SIDECAR_ATTEMPTS ? sidecars : [];
+            if (sidecars.length && !withSidecars.length) loggingService.log(pid, 'Giving up on subtitle files so the video can finish');
             const child = spawnFfmpeg({
                 executable,
                 inputUrl: resolved.url,
                 outputFile: outputFile(),
                 format: container.format,
                 headers: resolved.headers,
+                proxy: target.source.config.proxy || undefined,
                 subtitles: container.extension === 'mkv',
+                subtitleFiles: withSidecars.map(({ index, file }) => ({ index, file })),
             });
             const live = queueService.getFromQueue(pid);
             if (live) live.process = child;
@@ -198,7 +220,7 @@ class VodDownloadFacade {
                             await fs.rm(workDir, { recursive: true, force: true });
                             return this.#fail(pid, 'ffmpeg finished but produced no file');
                         }
-                        return this.#finishFfmpeg(pid, current, outputFile(), finalPath(container.extension), completeDir, workDir);
+                        return this.#finishFfmpeg(pid, current, outputFile(), finalPath(container.extension), completeDir, workDir, attempt <= MAX_SIDECAR_ATTEMPTS ? sidecars : []);
                     }
 
                     const failure = classifyFfmpegError(stderr, secrets);
@@ -394,7 +416,7 @@ class VodDownloadFacade {
         return true;
     }
 
-    async #finishFfmpeg(pid: string, entry: QueueEntry, produced: string, finalFile: string, completeDir: string, workDir: string): Promise<void> {
+    async #finishFfmpeg(pid: string, entry: QueueEntry, produced: string, finalFile: string, completeDir: string, workDir: string, sidecars: SubtitleSidecar[] = []): Promise<void> {
         const partial = `${finalFile}.part`;
         try {
             await fs.mkdir(path.dirname(finalFile), { recursive: true });
@@ -409,9 +431,45 @@ class VodDownloadFacade {
             await fs.rm(workDir, { recursive: true, force: true });
             return this.#fail(pid, error?.message ?? String(error));
         }
+        await this.#placeSubtitles(pid, sidecars, finalFile);
         await fs.rm(workDir, { recursive: true, force: true });
         entry.vod!.output = path.relative(completeDir, finalFile);
         await this.#succeed(pid, entry);
+    }
+
+    /** Which of the source's subtitle streams will be written out, and under what name. Never fails the download. */
+    async #planSubtitles(input: { executable: string; inputUrl: string; headers?: Record<string, string> }, pid: string, workDir: string): Promise<SubtitleSidecar[]> {
+        try {
+            // The probe is the queue entry's process while it runs, so cancelling stops it like a download
+            const streams = await probeSubtitleStreams({ ...input, outputFile: '', format: '', subtitles: false }, (child) => {
+                const live = queueService.getFromQueue(pid);
+                if (live) live.process = child;
+                else child.kill('SIGKILL');
+            });
+            const used = new Set<string>();
+            return streams.map((stream, n) => ({ index: stream.index, file: path.join(workDir, `subtitle-${n}.srt`), suffix: subtitleSuffix(stream, used) }));
+        } catch (error: any) {
+            loggingService.log(pid, `Could not look for subtitles: ${error?.message ?? error}`);
+            return [];
+        }
+    }
+
+    /** Moves the SRT files beside the finished video as `<video name>.<language>[.sdh].srt`. A problem is logged, never fatal. */
+    async #placeSubtitles(pid: string, sidecars: SubtitleSidecar[], finalFile: string): Promise<void> {
+        const base = finalFile.slice(0, finalFile.length - path.extname(finalFile).length);
+        for (const { file, suffix } of sidecars) {
+            const target = `${base}.${suffix}.srt`;
+            try {
+                const stat = await fs.stat(file).catch(() => undefined);
+                if (!stat || stat.size === 0) continue;
+                if (await fs.stat(target).then(() => true, () => false)) continue;
+                const partial = `${target}.part`;
+                await copyWithFallbackAsync(file, partial);
+                await fs.rename(partial, target);
+            } catch (error: any) {
+                loggingService.log(pid, `Could not save subtitles '${suffix}': ${error?.message ?? error}`);
+            }
+        }
     }
 
     /** Web UI downloads go into media-server folders; Sonarr/Radarr grabs are flat, named as the release they were told about */

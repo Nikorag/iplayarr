@@ -245,6 +245,20 @@ If downloads finish but Sonarr or Radarr can't import them (they sit in the comp
 To access the web frontend, visit `http://Your_Docker_Host:4404`.
 From here, you can manage settings, view logs, and monitor downloads.
 
+### Pausing downloads
+
+On the **Queue** page, **Pause Queue** stops new downloads from starting, and the pause button on a waiting download holds just that one (it shows as *Paused* until resumed). The same works over the SABnzbd API, which Sonarr and Radarr can't send themselves:
+
+```sh
+curl 'http://localhost:4404/api?mode=pause&apikey=YOUR_API_KEY'
+curl 'http://localhost:4404/api?mode=resume&apikey=YOUR_API_KEY'
+# One or more downloads, by nzo_id (comma separated)
+curl 'http://localhost:4404/api?mode=queue&name=pause&value=ID1,ID2&apikey=YOUR_API_KEY'
+curl 'http://localhost:4404/api?mode=queue&name=resume&value=ID1&apikey=YOUR_API_KEY'
+```
+
+Downloads that have already started carry on and finish: pausing only holds what is waiting. The queue is kept in memory, so a restart clears paused items along with everything else waiting.
+
 ### Diagnostics
 
 The **Diagnostics** page runs a set of health checks and shows what needs attention: database connectivity, whether the BBC iPlayer API is reachable, the installed `get_iplayer` version (and whether a newer release exists), `yt-dlp` and `ffmpeg` when your settings need them, free space and write access on the download and complete directories, and the outcome of the last search, download and index refresh. The same report is available as JSON at `/json-api/diagnostics` for logged in users.
@@ -336,6 +350,10 @@ Files go into the complete directory, organised for media servers: `Movies/Title
 
 When a source's stream is plain **HLS** (a finished `.m3u8` playlist of unencrypted MPEG-TS segments), FFmpeg mode downloads it segment by segment, four at a time, into the download folder, then joins them with ffmpeg (stream copy, no network). If the connection drops, the provider's link expires or the download is queued again after a restart, it **continues from the last complete segment**, as long as the provider still serves the same stream. Anything else (live streams, encrypted or fragmented HLS, separate audio renditions) and ordinary video files are handed to ffmpeg in one go, as before, and start again if interrupted. Joining the segments needs free space of roughly twice the video's size. Leftover segments are removed with the other stale download folders after three hours.
 
+#### Subtitles
+
+In FFmpeg mode, any **text subtitle tracks** inside the source (SubRip, ASS, WebVTT, `mov_text`...) are also saved as SRT files beside the video, named for Sonarr and Radarr's **Import Extra Files** and for media servers: `<video name>.eng.srt`, `<video name>.eng.sdh.srt` (hearing impaired), `<video name>.pol.forced.srt`. They are written in the same pass as the video, so nothing is downloaded twice. Picture based tracks (PGS, DVD) can't be converted and are skipped. A subtitle problem is logged and never fails the download.
+
 #### What goes inside a STRM file
 
 Providers do not all behave the same, and some generate short-lived URLs. For example one real provider answers `405` to `HEAD`, answers `GET` on its token URL with a `301` to a generated, token-free URL, and serves that with `206` range responses. A STRM file must not hold such a generated URL, as it would stop working. `VOD_STRM_URL` makes the trade-off explicit:
@@ -352,6 +370,10 @@ The VOD catalogue is also searchable by Sonarr and Radarr through the iPlayarr i
 - **Search:** Radarr and Sonarr searches return matching VOD titles alongside BBC results, as release names they can parse (`Dune.2021.WEBDL.2160p-VOD`, `Cool.Show.S01E02.Pilot.WEBDL-VOD`). A resolution tag in the provider's title (4K, FHD, 1080p, 720p) becomes the quality; if there is none the release has no resolution, so a Radarr/Sonarr quality profile that requires one will reject it. Where several sources offer a title, the first enabled source is the one offered. Series episodes are read from the provider when searched, so the first search for a show can take a moment. "Everything" (`*`) queries are not answered from VOD.
 - **Grab:** a grab goes through the normal queue and shows in the SABnzbd queue and history. Grabs from Sonarr/Radarr **always use FFmpeg**, whatever the global VOD mode, because they can only import real video files. The file is saved flat in the complete directory as `<release name>.mkv` (or `.mp4`) and reported to them with its real path. If the source has gone by the time of the grab, or the download fails, it is reported as failed so they can look elsewhere.
 - Downloads started from the iPlayarr web UI are not shown to Sonarr/Radarr.
+
+### Proxy per source
+
+A source can have its own **Proxy** (in the source's settings), an `http://` or `https://` address such as `http://gluetun:8888`. Everything fetched from that source goes through it: catalogue syncs, connection tests, playback checks, managed STRM streaming and FFmpeg downloads. This is useful for providers that only serve one country, as each source can use its own VPN exit. Leave it blank to connect directly. Proxy addresses with a username or password are refused, because source settings are shown in the browser. A proxy resolves provider hostnames itself, so the private-network checks on resolved addresses cannot apply to proxied sources.
 
 ### How sources are recognised
 

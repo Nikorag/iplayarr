@@ -15,6 +15,8 @@ export interface SourceConfig {
     includeSeries?: boolean;
     /** M3U: also keep entries that look neither clearly live nor clearly VOD */
     includeAmbiguous?: boolean;
+    /** http(s) proxy used for everything fetched from this source (catalogue, playback checks, downloads); blank connects directly */
+    proxy?: string;
     /** Reserved for per-source overrides of the global download mode */
     downloadMode?: VodDownloadMode;
 }

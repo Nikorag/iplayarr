@@ -13,7 +13,7 @@ import {
     SyncResult,
     TestConnectionResult,
 } from '../../types/vod/VodTypes';
-import { parseHttpUrl, redactUrl, UnsafeUrlError } from '../../utils/safeHttp';
+import { parseHttpUrl, parseProxyUrl, redactUrl, UnsafeUrlError } from '../../utils/safeHttp';
 import { normaliseServerUrl } from './providers/xtreamProvider';
 import secretService from './secretService';
 
@@ -117,6 +117,16 @@ function validate(input: SourceInput, existing?: LoadedSource): { name: string; 
     if (!Number.isFinite(interval) || interval < 0 || interval > 24 * 30) errors.syncIntervalHours = 'Sync interval must be between 0 and 720 hours';
     config.syncIntervalHours = interval;
     config.autoSync = config.autoSync !== false;
+    config.proxy = typeof config.proxy === 'string' ? config.proxy.trim() : '';
+    if (config.proxy) {
+        try {
+            parseProxyUrl(config.proxy);
+        } catch (error: any) {
+            errors.proxy = error.message;
+        }
+    } else {
+        delete config.proxy;
+    }
     if (config.downloadMode && !['ffmpeg', 'strm'].includes(config.downloadMode)) delete config.downloadMode;
 
     if (Object.keys(errors).length) throw new SourceValidationError(errors);

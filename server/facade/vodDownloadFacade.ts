@@ -12,18 +12,29 @@ import socketService from '../service/socketService';
 import catalogueService from '../service/vod/catalogueService';
 import { classifyFfmpegError, probeSubtitleStreams, ProgressTracker, spawnFfmpeg, subtitleSuffix } from '../service/vod/ffmpegRunner';
 import { getProvider } from '../service/vod/providers';
+import sourceService from '../service/vod/sourceService';
 import vodDownloadService, { namingFor } from '../service/vod/vodDownloadService';
 import { outputContainer, resolveInside } from '../service/vod/vodNaming';
 import { IplayarrParameter } from '../types/IplayarrParameters';
 import { LogLine, LogLineLevel } from '../types/LogLine';
 import { QueueEntry } from '../types/QueueEntry';
 import { ResolvedPlayback } from '../types/vod/VodTypes';
-import { scrubMessage } from '../utils/safeHttp';
+import { isUnreachableError, scrubMessage } from '../utils/safeHttp';
 import { isInsideDirectory, isValidPid } from '../utils/security';
 import { copyWithFallbackAsync } from '../utils/Utils';
 
 const MAX_ATTEMPTS = 4;
 const RETRY_DELAYS_MS = [5000, 15000, 30000];
+
+/**
+ * When a source can't be reached at all, a download waits and tries again without using up its attempts: nothing is
+ * wrong with the item, and the usual cause (a VPN or the network dropping) clears by itself. Adjustable so tests are fast.
+ */
+export const vodRetryPolicy = {
+    unreachableDelaysMs: [15000, 30000, 60000, 120000, 300000],
+    /** How long a download keeps waiting for an unreachable source before it fails */
+    unreachableBudgetMs: 6 * 3600_000,
+};
 
 interface SubtitleSidecar {
     index: number;
@@ -122,7 +133,15 @@ class VodDownloadFacade {
             throw new Error('Refusing to download outside the download directory');
         }
 
-        let resolved: ResolvedPlayback = await provider.resolvePlaybackUrl(target.source, target.target);
+        let resolved: ResolvedPlayback;
+        try {
+            resolved = await provider.resolvePlaybackUrl(target.source, target.target);
+        } catch (error) {
+            if (!isUnreachableError(error)) throw error;
+            const again = await this.#waitForSource(pid, entry, target, error);
+            if (!again) return; // cancelled while waiting
+            resolved = again;
+        }
         if (!queueService.getFromQueue(pid)) return; // cancelled while the URL was being resolved
         if (!resolved.acceptsRanges) {
             loggingService.log(pid, 'The provider does not advertise range support: reading the stream from the start, without seeking');
@@ -215,6 +234,26 @@ class VodDownloadFacade {
                     }
 
                     const failure = classifyFfmpegError(stderr, secrets);
+                    if (failure.unreachable) {
+                        // Wait for the source to come back, then carry on with the same attempt: this was not the download's fault
+                        let again: ResolvedPlayback | undefined;
+                        try {
+                            again = await this.#waitForSource(pid, current, target, new Error(failure.message));
+                        } catch (error: any) {
+                            await fs.rm(workDir, { recursive: true, force: true });
+                            return this.#fail(pid, scrubMessage(`${error?.message ?? error}`, secrets));
+                        }
+                        if (!again) {
+                            // Cancelled while waiting. A new download of the same item may own the folder by now.
+                            if (!queueService.getFromQueue(pid)) await fs.rm(workDir, { recursive: true, force: true });
+                            metricsService.recordDownload('cancelled');
+                            return;
+                        }
+                        resolved = again;
+                        await fs.rm(outputFile(), { force: true });
+                        launch(attempt);
+                        return;
+                    }
                     if (attempt < MAX_ATTEMPTS && failure.retryable) {
                         loggingService.log(pid, `Download interrupted (attempt ${attempt} of ${MAX_ATTEMPTS}): ${failure.message.split('\n').pop()}. Retrying.`);
                         await sleep(RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)]);
@@ -245,6 +284,54 @@ class VodDownloadFacade {
             );
         };
         launch(1);
+    }
+
+    /**
+     * Waits, without using up any retries, until the source can be reached again, and returns a fresh playback URL.
+     * Returns undefined if the download was cancelled meanwhile; throws if the source stays away for too long or
+     * fails in some other way. The source's health in Settings shows the problem and the next attempt.
+     */
+    async #waitForSource(pid: string, entry: QueueEntry, target: Target, cause: unknown): Promise<ResolvedPlayback | undefined> {
+        const { source } = target;
+        const provider = getProvider(source.type);
+        const secrets = [source.secret.password, source.secret.username, source.secret.url];
+        const reason = scrubMessage((cause as Error)?.message ?? String(cause), secrets).split('\n').pop() ?? 'unreachable';
+        const started = Date.now();
+        const sleepWhileQueued = async (ms: number): Promise<boolean> => {
+            for (let waited = 0; waited < ms; waited += 250) {
+                if (queueService.getFromQueue(pid) !== entry) return false;
+                await sleep(Math.min(250, ms - waited));
+            }
+            return queueService.getFromQueue(pid) === entry;
+        };
+
+        loggingService.log(pid, `'${source.name}' can't be reached (${reason}). Waiting for it to come back; this does not use up retries.`);
+        const markSource = (ok: boolean, message?: string) =>
+            sourceService.markSync(source.id, { connectionStatus: ok ? 'ok' : 'error', lastError: ok ? null : message }).catch(() => undefined);
+        try {
+            for (let n = 0; ; n++) {
+                const delay = vodRetryPolicy.unreachableDelaysMs[Math.min(n, vodRetryPolicy.unreachableDelaysMs.length - 1)];
+                const next = new Date(Date.now() + delay).toLocaleTimeString();
+                entry.note = `'${source.name}' can't be reached. Trying again at ${next}.`;
+                await markSource(false, `Unreachable while downloading: ${reason}. Next attempt at ${next}.`);
+                queueService.updateQueue(pid, {});
+                if (!(await sleepWhileQueued(delay))) return undefined;
+                if (Date.now() - started > vodRetryPolicy.unreachableBudgetMs) {
+                    throw new Error(`'${source.name}' stayed unreachable for ${Math.round(vodRetryPolicy.unreachableBudgetMs / 3600_000)} hours: ${reason}`);
+                }
+                try {
+                    const resolved = await provider.resolvePlaybackUrl(source, target.target);
+                    loggingService.log(pid, `'${source.name}' is reachable again. Resuming.`);
+                    await markSource(true);
+                    return queueService.getFromQueue(pid) === entry ? resolved : undefined;
+                } catch (error) {
+                    if (!isUnreachableError(error)) throw error;
+                }
+            }
+        } finally {
+            delete entry.note;
+            queueService.updateQueue(pid, {});
+        }
     }
 
     async #finishFfmpeg(pid: string, entry: QueueEntry, produced: string, finalFile: string, completeDir: string, workDir: string, sidecars: SubtitleSidecar[] = []): Promise<void> {

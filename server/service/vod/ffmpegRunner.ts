@@ -196,6 +196,8 @@ export interface FfmpegFailure {
     authExpired: boolean;
     /** The output container cannot hold these streams: Matroska might */
     containerProblem: boolean;
+    /** The provider could not be reached (network, DNS, refused, timed out, gateway error): nothing wrong with the item */
+    unreachable: boolean;
     retryable: boolean;
 }
 
@@ -203,8 +205,11 @@ export function classifyFfmpegError(stderr: string, secrets: (string | undefined
     const text = scrubMessage(stderr.trim().split('\n').slice(-6).join('\n'), secrets);
     const authExpired = /\b(401|403)\b|unauthori[sz]ed|forbidden|\b410\b|gone/i.test(stderr);
     const containerProblem = /could not find tag for codec|codec not currently supported in container|not supported in container|only one video|invalid data found when processing input.*mp4/i.test(stderr);
+    const unreachable =
+        !authExpired &&
+        /connection (refused|timed out|reset)|network is unreachable|no route to host|failed to resolve hostname|name or service not known|temporary failure in name resolution|operation timed out|server returned 50[234]\b/i.test(stderr);
     const permanent = /\b404\b|not found|no such file|protocol not found|unsupported protocol|invalid argument/i.test(stderr) && !authExpired;
-    return { message: text || 'ffmpeg failed without saying why', authExpired, containerProblem, retryable: !permanent };
+    return { message: text || 'ffmpeg failed without saying why', authExpired, containerProblem, unreachable, retryable: !permanent };
 }
 
 /** Starts ffmpeg; the caller wires up output and completion */

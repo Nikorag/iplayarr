@@ -91,6 +91,26 @@ describe('ProgressTracker', () => {
     });
 });
 
+describe('classifyFfmpegError unreachable sources', () => {
+    it.each([
+        'Connection to tcp://host:80 failed: Connection refused',
+        'Failed to resolve hostname host: Name or service not known',
+        'Connection to tcp://host:80 failed: Network is unreachable',
+        'Connection to tcp://host:80 failed: Operation timed out',
+        'HTTP error 503 Service Unavailable\nServer returned 503 Service Unavailable',
+    ])('treats %p as the source being unreachable', (stderr) => {
+        const failure = classifyFfmpegError(stderr);
+        expect(failure.unreachable).toBe(true);
+        expect(failure.authExpired).toBe(false);
+    });
+
+    it('does not treat a refusal or a missing file as unreachable', () => {
+        expect(classifyFfmpegError('Server returned 403 Forbidden (access denied)').unreachable).toBe(false);
+        expect(classifyFfmpegError('Server returned 404 Not Found').unreachable).toBe(false);
+        expect(classifyFfmpegError('Invalid data found when processing input').unreachable).toBe(false);
+    });
+});
+
 describe('classifyFfmpegError', () => {
     it('spots expired credentials, container problems and permanent errors, and scrubs secrets', () => {
         expect(classifyFfmpegError('HTTP error 403 Forbidden').authExpired).toBe(true);

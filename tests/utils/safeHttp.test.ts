@@ -1,5 +1,7 @@
 import {
     classifyAddress,
+    HttpStatusError,
+    isUnreachableError,
     parseHttpUrl,
     parseProxyUrl,
     redactUrl,
@@ -160,6 +162,22 @@ describe('safeRequest', () => {
         } finally {
             await server.close();
         }
+    });
+});
+
+describe('isUnreachableError', () => {
+    it.each(['ECONNREFUSED: connect ECONNREFUSED 10.0.0.1:80', 'ENOTFOUND: getaddrinfo ENOTFOUND provider.example', 'ETIMEDOUT: timeout', 'ECONNABORTED: timeout of 20000ms exceeded', 'EAI_AGAIN: lookup failed'])('treats %p as unreachable', (message) => {
+        expect(isUnreachableError(new Error(message))).toBe(true);
+    });
+
+    it('treats gateway errors as unreachable but not the provider answering "no"', () => {
+        expect(isUnreachableError(new HttpStatusError('bad gateway', 502))).toBe(true);
+        expect(isUnreachableError(new HttpStatusError('unavailable', 503))).toBe(true);
+        expect(isUnreachableError(new HttpStatusError('rejected', 403))).toBe(false);
+        expect(isUnreachableError(new HttpStatusError('gone', 404))).toBe(false);
+        expect(isUnreachableError(new HttpStatusError('broken', 500))).toBe(false);
+        expect(isUnreachableError(new UnsafeUrlError('refused address'))).toBe(false);
+        expect(isUnreachableError(new Error('The provider returned a web page'))).toBe(false);
     });
 });
 

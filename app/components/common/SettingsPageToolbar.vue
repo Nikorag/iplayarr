@@ -12,6 +12,16 @@
                 </div>
             </button>
             <button
+                v-if="icons.some((i) => i == 'pause')"
+                class="SettingsPageToolbar-button clickable"
+                :class="{ enabled: paused }"
+                :aria-pressed="paused"
+                @click="emit('togglePause')"
+            >
+                <font-awesome-icon :icon="['fas', paused ? 'play' : 'pause']" />
+                <div class="SettingsPageToolbar-label">{{ paused ? 'Resume Queue' : 'Pause Queue' }}</div>
+            </button>
+            <button
                 v-if="icons.some((i) => i == 'save')"
                 class="SettingsPageToolbar-button clickable"
                 :class="{ unsaved: saveEnabled && !saving }"
@@ -106,6 +116,7 @@ const emit = defineEmits([
     'toggleFollow',
     'selectFilter',
     'deleteQueueItem',
+    'togglePause',
     'arrImport',
     'refresh',
 ]);
@@ -122,6 +133,11 @@ defineProps({
         type: Array,
         required: false,
         default: () => [],
+    },
+    paused: {
+        type: Boolean,
+        required: false,
+        default: false,
     },
     saving: {
         type: Boolean,

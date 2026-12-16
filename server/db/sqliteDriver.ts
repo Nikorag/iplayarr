@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { DatabaseDriver, KeyValueEntry } from './DatabaseDriver';
+import * as schema from './schema.sqlite';
 import { kvStore, meta, queueEntries, sessions } from './schema.sqlite';
 
 export class SqliteDriver implements DatabaseDriver {
@@ -141,6 +142,10 @@ export class SqliteDriver implements DatabaseDriver {
 
     async metaSet(key: string, value: string): Promise<void> {
         this.db.insert(meta).values({ key, value }).onConflictDoUpdate({ target: meta.key, set: { value } }).run();
+    }
+
+    orm() {
+        return { db: this.db as any, schema };
     }
 
     async ping(): Promise<void> {

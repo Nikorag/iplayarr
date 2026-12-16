@@ -4,6 +4,7 @@ import { IplayarrParameter } from '../types/IplayarrParameters';
 import { VideoType } from '../types/IPlayerSearchResult';
 import { QueueEntry } from '../types/QueueEntry';
 import { QueueEntryStatus } from '../types/responses/sabnzbd/QueueResponse';
+import { VodJob } from '../types/vod/VodJob';
 import { isValidPid, sanitiseFileName } from '../utils/security';
 import configService from './configService';
 import historyService from './historyService';
@@ -17,6 +18,10 @@ let queue: QueueEntry[] = [];
 // grabs each saw the same entry as "queued" and started it again, downloading one episode several times over.
 let moving: Promise<void> = Promise.resolve();
 
+// While paused, nothing new is started. Downloads already running carry on to the end. Not kept across restarts, as the
+// queue itself isn't either.
+let queuePaused = false;
+
 const isActive = ({ status }: QueueEntry) => status == QueueEntryStatus.DOWNLOADING;
 const isIdle = ({ status }: QueueEntry) => status == QueueEntryStatus.QUEUED;
 
@@ -25,7 +30,7 @@ async function startQueuedDownloads(): Promise<void> {
     const activeLimit = isNaN(configuredLimit) || configuredLimit < 1 ? 1 : configuredLimit;
 
     loggingService.debug(`moveQueue: activeLimit=${activeLimit}, queued=${queue.length}`);
-    while (queue.filter(isActive).length < activeLimit) {
+    while (!queuePaused && queue.filter(isActive).length < activeLimit) {
         const next = queue.find(isIdle);
         if (!next) {
             break;
@@ -36,11 +41,14 @@ async function startQueuedDownloads(): Promise<void> {
 
         try {
             const downloadProcess = await downloadFacade.download(next.pid);
-            if (queue.includes(next)) {
-                next.process = downloadProcess;
-            } else {
-                // Cancelled while the download was starting
-                downloadProcess.kill('SIGKILL');
+            // VOD downloads run (and track their own process) in the background, so there may be nothing to keep
+            if (downloadProcess) {
+                if (queue.includes(next)) {
+                    next.process = downloadProcess;
+                } else {
+                    // Cancelled while the download was starting
+                    downloadProcess.kill('SIGKILL');
+                }
             }
         } catch (err: any) {
             loggingService.error(next.pid, `Failed to start download for '${next.nzbName}': ${err?.message ?? err}`);
@@ -54,7 +62,7 @@ async function startQueuedDownloads(): Promise<void> {
 
 const queueService = {
     /** Returns false (and queues nothing) if the pid is not a valid one or is already in the queue. */
-    addToQueue: (pid: string, nzbName: string, type: VideoType, appId?: string): boolean => {
+    addToQueue: (pid: string, nzbName: string, type: VideoType, appId?: string, category?: string, vod?: VodJob): boolean => {
         if (!isValidPid(pid)) {
             loggingService.error(`Refusing to queue '${nzbName}': '${pid}' is not a valid programme id`);
             return false;
@@ -70,6 +78,8 @@ const queueService = {
             details: {},
             type,
             appId,
+            category,
+            ...(vod ? { vod } : {}),
         };
         queue.push(queueEntry);
         queueService.moveQueue();
@@ -97,6 +107,39 @@ const queueService = {
             entry.details = { ...entry.details, ...details };
         }
         socketService.emit('queue', queue);
+    },
+
+    isPaused: (): boolean => queuePaused,
+
+    /** Stops new downloads from starting. Ones already running finish. */
+    pauseQueue: (): void => {
+        queuePaused = true;
+        loggingService.log('Queue paused: waiting downloads will not start until it is resumed');
+        socketService.emit('queue', queue);
+    },
+
+    resumeQueue: (): Promise<void> => {
+        queuePaused = false;
+        loggingService.log('Queue resumed');
+        return queueService.moveQueue();
+    },
+
+    /** Holds a download that has not started. Returns false if there is no such download, or it is already running. */
+    pauseItem: (pid: string): boolean => {
+        const entry = queue.find(({ pid: id }) => id == pid);
+        if (!entry || !isIdle(entry)) return false;
+        entry.status = QueueEntryStatus.PAUSED;
+        socketService.emit('queue', queue);
+        return true;
+    },
+
+    /** Lets a paused download start when its turn comes. Returns false if there is no such paused download. */
+    resumeItem: (pid: string): boolean => {
+        const entry = queue.find(({ pid: id }) => id == pid);
+        if (!entry || entry.status != QueueEntryStatus.PAUSED) return false;
+        entry.status = QueueEntryStatus.QUEUED;
+        queueService.moveQueue();
+        return true;
     },
 
     removeFromQueue: (pid: string): void => {

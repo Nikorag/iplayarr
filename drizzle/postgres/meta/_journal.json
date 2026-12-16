@@ -8,6 +8,13 @@
       "when": 1793387641375,
       "tag": "0000_common_black_bird",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797344229829,
+      "tag": "0001_vod_catalogue",
+      "breakpoints": true
     }
   ]
 }

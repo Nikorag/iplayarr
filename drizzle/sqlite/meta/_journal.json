@@ -8,6 +8,13 @@
       "when": 1793387640185,
       "tag": "0000_grey_hitman",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797344229301,
+      "tag": "0001_vod_catalogue",
+      "breakpoints": true
     }
   ]
 }

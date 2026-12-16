@@ -13,6 +13,8 @@
             >
                 {{ item.nzbName }}
             </RouterLink>
+            <div v-if="item.note" class="note">{{ item.note }}</div>
+            <div v-if="item.failMessage" class="fail">{{ item.failMessage }}</div>
             <a v-else target="_blank" :href="getAppForId(item.appId)?.link || getAppForId(item.appId)?.url || '#'">
                 {{ item.nzbName }}
             </a>
@@ -20,6 +22,9 @@
         <td>
             <span :class="['pill', item.type]">
                 {{ item.type }}
+            </span>
+            <span v-if="item.vod" class="pill grey vod-mode" :title="item.vod.mode === 'strm' ? 'STRM link file: nothing is downloaded' : 'Downloaded with FFmpeg'">
+                {{ item.vod.mode === 'strm' ? 'STRM' : 'FFmpeg' }}
             </span>
         </td>
         <td data-title="Start">
@@ -47,6 +52,13 @@
         <td data-title="Speed">{{ item.details.speed || '' }} {{ item.details.speed != '' ? 'Mb/s' : '' }}</td>
         <td class="actionCol" data-title="Action">
             <span>
+                <font-awesome-icon
+                    v-if="item.status == 'Queued' || item.status == 'Paused'"
+                    class="clickable pause-toggle"
+                    :icon="['fas', item.status == 'Paused' ? 'play' : 'pause']"
+                    :title="item.status == 'Paused' ? 'Resume' : 'Pause'"
+                    @click="togglePause(item)"
+                />
                 <font-awesome-icon class="clickable" :icon="['fas', getDeleteIcon(item)]" @click="deleteRow(item)" />
             </span>
         </td>
@@ -86,6 +98,8 @@ const cancel = async (pid) => {
     }
 };
 
+const togglePause = ({ pid, status }) => ipFetch(`json-api/queue/${status == 'Paused' ? 'resume' : 'pause'}?pid=${pid}`, 'PUT');
+
 const deleteRow = async ({ pid, status }) => {
     if (status == 'Complete' || status == 'Forwarded' || status == 'Cancelled' || status == 'Removed' || status == 'Failed') {
         await trash(pid);
@@ -122,6 +136,21 @@ const getDeleteIcon = ({ status }) => {
 </script>
 
 <style lang="less" scoped>
+.note,
+.fail {
+    font-size: 12px;
+    margin-top: 2px;
+    color: @subtle-text-color;
+}
+.fail {
+    color: @error-color;
+}
+.pause-toggle {
+    margin-right: 8px;
+}
+.vod-mode {
+    margin-left: 4px;
+}
 .Complete {
     color: @complete-color;
 }

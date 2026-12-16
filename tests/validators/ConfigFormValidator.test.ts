@@ -138,3 +138,65 @@ describe('ConfigFormValidator', () => {
         expect(result.NZB_PASSWORD).toBe('Connection failed');
     });
 });
+
+describe('ConfigFormValidator VOD settings', () => {
+    const validator = new ConfigFormValidator();
+    beforeEach(() => {
+        validator.ffmpegRuns = jest.fn().mockResolvedValue(true);
+    });
+
+    it('accepts the defaults and ignores settings that are not sent', async () => {
+        expect(await validator.validateVod({})).toEqual({});
+        expect(
+            await validator.validateVod({
+                VOD_DOWNLOAD_MODE: 'ffmpeg',
+                VOD_STRM_URL: 'direct',
+                FFMPEG_EXEC: 'ffmpeg',
+                VOD_SYNC_SCHEDULE: '0 */6 * * *',
+                VOD_SYNC_CONCURRENCY: '2',
+                VOD_MAX_ITEMS_PER_SOURCE: '250000',
+            })
+        ).toEqual({});
+    });
+
+    it('rejects bad modes, schedules and limits', async () => {
+        const errors = await validator.validateVod({
+            VOD_DOWNLOAD_MODE: 'curl',
+            VOD_STRM_URL: 'proxy',
+            VOD_SYNC_SCHEDULE: 'whenever',
+            VOD_SYNC_CONCURRENCY: '50',
+            VOD_MAX_ITEMS_PER_SOURCE: '5',
+            VOD_PLAYBACK_BASE_URL: 'ftp://nope',
+        });
+        expect(Object.keys(errors).sort()).toEqual(['VOD_DOWNLOAD_MODE', 'VOD_MAX_ITEMS_PER_SOURCE', 'VOD_PLAYBACK_BASE_URL', 'VOD_STRM_URL', 'VOD_SYNC_CONCURRENCY', 'VOD_SYNC_SCHEDULE']);
+    });
+
+    it('needs a playback address for managed STRM links', async () => {
+        expect((await validator.validateVod({ VOD_DOWNLOAD_MODE: 'strm', VOD_STRM_URL: 'managed' })).VOD_PLAYBACK_BASE_URL).toMatch(/can reach iPlayarr/);
+        expect(await validator.validateVod({ VOD_DOWNLOAD_MODE: 'strm', VOD_STRM_URL: 'managed', VOD_PLAYBACK_BASE_URL: 'http://192.168.1.2:4404' })).toEqual({});
+    });
+
+    it('checks ffmpeg only in ffmpeg mode, and only as a bare executable path', async () => {
+        validator.ffmpegRuns = jest.fn().mockResolvedValue(false);
+        expect((await validator.validateVod({ FFMPEG_EXEC: '/nope/ffmpeg' })).FFMPEG_EXEC).toMatch(/Could not run/);
+        expect(await validator.validateVod({ FFMPEG_EXEC: '/nope/ffmpeg', VOD_DOWNLOAD_MODE: 'strm' })).toEqual({});
+        expect((await validator.validateVod({ FFMPEG_EXEC: 'ffmpeg\n-i x' })).FFMPEG_EXEC).toMatch(/just the path/);
+    });
+
+    it('really runs ffmpeg -version, and reports one that is missing', async () => {
+        const real = new ConfigFormValidator();
+        expect(await real.ffmpegRuns('/definitely/not/here')).toBe(false);
+    });
+});
+
+describe('ConfigFormValidator VOD feature flag', () => {
+    it('only checks the hidden VOD settings once the feature is enabled', async () => {
+        const validator = new ConfigFormValidator();
+        validator.ffmpegRuns = jest.fn().mockResolvedValue(true);
+        const spy = jest.spyOn(validator, 'validateVod');
+        await validator.validate({ VOD_ENABLED: 'false', VOD_DOWNLOAD_MODE: 'curl' });
+        expect(spy).not.toHaveBeenCalled();
+        await validator.validate({ VOD_ENABLED: 'true', VOD_DOWNLOAD_MODE: 'curl' });
+        expect(spy).toHaveBeenCalledTimes(1);
+    });
+});

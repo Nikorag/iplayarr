@@ -41,6 +41,42 @@ describe('AbstractSabNZBDActionEndpoint', () => {
         });
     });
 
+    describe('pause and resume actions', () => {
+        beforeEach(() => {
+            (queueService.pauseItem as jest.Mock).mockReturnValue(true);
+            (queueService.resumeItem as jest.Mock).mockReturnValue(true);
+        });
+
+        it('pauses every id in a comma separated list', async () => {
+            const result = await handler(makeEvent({ query: { name: 'pause', value: 'aaa, bbb' } }));
+            expect(queueService.pauseItem).toHaveBeenCalledWith('aaa');
+            expect(queueService.pauseItem).toHaveBeenCalledWith('bbb');
+            expect(result).toEqual({ status: true });
+        });
+
+        it('resumes a download', async () => {
+            const result = await handler(makeEvent({ query: { name: 'resume', value: 'aaa' } }));
+            expect(queueService.resumeItem).toHaveBeenCalledWith('aaa');
+            expect(result).toEqual({ status: true });
+        });
+
+        it('reports failure with no id, or when any id cannot be changed', async () => {
+            expect(await handler(makeEvent({ query: { name: 'pause' } }))).toEqual({ status: false });
+            (queueService.pauseItem as jest.Mock).mockImplementation((pid: string) => pid === 'aaa');
+            expect(await handler(makeEvent({ query: { name: 'pause', value: 'aaa,bbb' } }))).toEqual({ status: false });
+            expect(queueService.pauseItem).toHaveBeenCalledWith('bbb');
+        });
+
+        it('shows a paused queue as paused', async () => {
+            (queueService.getQueue as jest.Mock).mockReturnValue([]);
+            (queueService.isPaused as jest.Mock).mockReturnValue(true);
+            (historyService.getHistory as jest.Mock).mockResolvedValue([]);
+            const { queue } = await handler(makeEvent({ query: {} }));
+            (queueService.isPaused as jest.Mock).mockReturnValue(false);
+            expect(queue).toMatchObject({ status: 'Paused', paused: true, paused_all: true });
+        });
+    });
+
     describe('_default action', () => {
         it('should return formatted queue response with status DOWNLOADING', async () => {
             const mockQueue = [
@@ -117,6 +153,18 @@ describe('AbstractSabNZBDActionEndpoint', () => {
                     ]
                 }
             });
+        });
+
+        it('reports each slot under the category it was added with, or iplayer', async () => {
+            (queueService.getQueue as jest.Mock).mockReturnValue([
+                { status: QueueEntryStatus.QUEUED, pid: 'a', nzbName: 'a', category: 'tv' },
+                { status: QueueEntryStatus.QUEUED, pid: 'b', nzbName: 'b' },
+            ]);
+            (historyService.getHistory as jest.Mock).mockResolvedValue([]);
+
+            const result = await handler(makeEvent({ query: req.query }));
+
+            expect(result.queue.slots.map(({ cat }: { cat: string }) => cat)).toEqual(['tv', 'iplayer']);
         });
 
         it('should return status IDLE if no items are downloading', async () => {

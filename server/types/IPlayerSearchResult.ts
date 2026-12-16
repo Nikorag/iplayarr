@@ -17,6 +17,8 @@ export interface IPlayerSearchResult {
     episodeTitle?: string;
     size?: number;
     pubDate?: Date;
+    /** Set for results from a VOD source: the catalogue entry, for linking to its detail page */
+    vodItemId?: string;
 }
 
 export interface IplayerSearchResultRequest {

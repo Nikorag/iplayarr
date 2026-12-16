@@ -2,7 +2,9 @@ import { getQuery, H3Event, setHeader } from 'h3';
 import { Builder } from 'xml2js';
 
 import searchFacade from '../../facade/searchFacade';
+import loggingService from '../../service/loggingService';
 import statisticsService from '../../service/stats/StatisticsService';
+import vodArrService, { isVodPid } from '../../service/vod/vodArrService';
 import { SearchHistoryEntry } from '../../types/data/SearchHistoryEntry';
 import { IPlayerSearchResult, VideoType } from '../../types/IPlayerSearchResult';
 import { NewzNabAttr, NewzNabSearchResponse } from '../../types/responses/newznab/NewzNabSearchResponse';
@@ -14,14 +16,33 @@ interface SearchRequest {
     ep?: number;
     cat?: string;
     app?: string;
+    year?: string;
+    imdbid?: string;
+    tmdbid?: string;
 }
 
 export default async (event: H3Event) => {
     const query = getQuery(event);
-    const { q, season, ep, cat: catList, app } = query as any as SearchRequest;
+    const { q, season, ep, cat: catList, app, year, imdbid, tmdbid } = query as any as SearchRequest;
     const cat: string[] | undefined = catList ? catList.split(',') : undefined;
     const searchTerm = q || '*';
     let results: IPlayerSearchResult[] = await searchFacade.search(searchTerm, season, ep);
+
+    // The VOD catalogue is searched alongside the BBC; a problem there must never break the BBC results
+    try {
+        const vod = await vodArrService.search({
+            q,
+            season: season != null && season !== '' as any ? Number(season) : undefined,
+            ep: ep != null && ep !== '' as any ? Number(ep) : undefined,
+            year: year ? Number(year) : undefined,
+            cat,
+            imdbid,
+            tmdbid,
+        });
+        results = [...results, ...vod];
+    } catch (error: any) {
+        loggingService.error(`VOD search failed: ${error?.message ?? error}`);
+    }
 
     if (cat) {
         results = results.filter(({ type }) => categoriesForType(type).some((category) => cat.includes(category)));
@@ -49,8 +70,8 @@ export default async (event: H3Event) => {
             return {
                 title: result.nzbName,
                 description: result.nzbName,
-                guid: `https://www.bbc.co.uk/iplayer/episodes/${result.pid}`,
-                comments: `https://www.bbc.co.uk/iplayer/episodes/${result.pid}`,
+                guid: isVodPid(result.pid) ? `iplayarr:${result.pid}` : `https://www.bbc.co.uk/iplayer/episodes/${result.pid}`,
+                comments: isVodPid(result.pid) ? `iplayarr:${result.pid}` : `https://www.bbc.co.uk/iplayer/episodes/${result.pid}`,
                 size: result.size ? String(result.size * 1048576) : '2147483648',
                 category: categoriesForType(result.type),
                 pubDate: result.pubDate ? result.pubDate.toUTCString().replace('GMT', '+0000') : pubDate,

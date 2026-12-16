@@ -30,10 +30,15 @@ const actionDirectory: EndpointDirectory = {
         return { status: false } as TrueFalseResponse;
     },
 
+    // Pauses (or resumes) the one download named in `value`, or several separated by commas
+    pause: async (event: H3Event) => ({ status: changeItems(event, queueService.pauseItem) } as TrueFalseResponse),
+    resume: async (event: H3Event) => ({ status: changeItems(event, queueService.resumeItem) } as TrueFalseResponse),
+
     _default: async () => {
-        const queue: QueueEntry[] = queueService.getQueue();
+        // VOD downloads started from the web UI are not Sonarr/Radarr grabs, so only grabs made by them are shown
+        const queue: QueueEntry[] = queueService.getQueue().filter(({ vod }) => !vod || vod.arr);
         const downloadQueue: QueueEntry[] = queue.filter(({ status }) => status == QueueEntryStatus.DOWNLOADING);
-        const iplayerComplete = await historyService.getHistory();
+        const iplayerComplete = (await historyService.getHistory()).filter(({ vod }) => !vod || vod.arr);
 
         const totalMb = queue.reduce((acc, slot) => acc + (slot.details?.size || 0), 0);
         const totalMbLeft = queue.reduce((acc, slot) => acc + (slot.details?.sizeLeft || 0), 0);
@@ -41,7 +46,9 @@ const actionDirectory: EndpointDirectory = {
 
         const queueResponse: SabNZBDQueueResponse = {
             ...queueSkeleton,
-            status: downloadQueue.length > 0 ? QueueStatus.DOWNLOADING : QueueStatus.IDLE,
+            status: queueService.isPaused() ? QueueStatus.PAUSED : downloadQueue.length > 0 ? QueueStatus.DOWNLOADING : QueueStatus.IDLE,
+            paused: queueService.isPaused(),
+            paused_all: queueService.isPaused(),
             noofslots_total: queue.length,
             noofslots: queue.length,
             finish: iplayerComplete.length,
@@ -55,6 +62,14 @@ const actionDirectory: EndpointDirectory = {
     },
 };
 
+function changeItems(event: H3Event, change: (pid: string) => boolean): boolean {
+    const { value } = getQuery(event) as ActionQueryString;
+    const pids = (value ?? '').split(',').map((pid) => pid.trim()).filter(Boolean);
+    // Every one is tried, whatever happens to the others
+    const results = pids.map((pid) => change(pid));
+    return results.length > 0 && results.every(Boolean);
+}
+
 function convertEntries(slot: QueueEntry, index: number): SabNZBQueueEntry {
     return {
         ...queueEntrySkeleton,
@@ -66,6 +81,7 @@ function convertEntries(slot: QueueEntry, index: number): SabNZBQueueEntry {
         timeleft: slot.details?.eta || '00:00:00',
         percentage: slot.details?.progress ? Math.trunc(slot.details.progress) : 0,
         nzo_id: slot.pid,
+        ...(slot.category ? { cat: slot.category } : {}),
     } as SabNZBQueueEntry;
 }
 

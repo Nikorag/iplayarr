@@ -1,10 +1,12 @@
-import { H3Event, readMultipartFormData, setResponseStatus } from 'h3';
+import { getQuery, H3Event, readMultipartFormData, setResponseStatus } from 'h3';
 import { Parser } from 'xml2js';
 
 import nzbFacade from '../../facade/nzbFacade';
 import appService from '../../service/appService';
 import loggingService from '../../service/loggingService';
 import queueService from '../../service/queueService';
+import { isVodPid } from '../../service/vod/vodArrService';
+import vodDownloadService from '../../service/vod/vodDownloadService';
 import { App } from '../../types/App';
 import { AppType } from '../../types/AppType';
 import { VideoType } from '../../types/IPlayerSearchResult';
@@ -53,11 +55,21 @@ export default async (event: H3Event) => {
         return forward(event, files, foreign.kind === 'foreign' ? foreign.nzbName : undefined);
     }
 
+    // SABnzbd's addfile takes the category as `cat`; '*' (or none) means the default
+    const { cat } = getQuery(event);
+    const category = typeof cat === 'string' && cat.trim() !== '' && cat.trim() !== '*' ? cat.trim() : undefined;
+
     const pids: string[] = [];
     for (const nzb of parsed) {
         if (nzb.kind === 'iplayarr') {
             const { pid, nzbName, type, appId } = nzb.details;
-            queueService.addToQueue(pid, nzbName, type, appId);
+            if (isVodPid(pid)) {
+                if (!(await vodDownloadService.enqueueFromArr(pid, nzbName, type, appId, category))) {
+                    return fail(event, 404, `'${nzbName}' is no longer available from its VOD source`);
+                }
+            } else {
+                queueService.addToQueue(pid, nzbName, type, appId, category);
+            }
             pids.push(pid);
         }
     }

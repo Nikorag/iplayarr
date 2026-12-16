@@ -104,7 +104,7 @@ describe('Sonarr/Radarr flow', () => {
         const found = await searchXml({ t: 'movie', q: 'Dune 2021', cat: '2000,2040' });
         expect(found.map((f) => f.title)).toEqual(['Dune.2021.WEBDL.2160p-VOD']);
         expect(found[0].category).toEqual(['2000', '2040']);
-        expect((await searchXml({ t: 'movie', q: 'Dune (1984)' })).map((f) => f.title)).toEqual(['Dune.1984.WEBDL-VOD']);
+        expect((await searchXml({ t: 'movie', q: 'Dune (1984)' })).map((f) => f.title)).toEqual(['Dune.1984.WEBDL.1080p-VOD']);
         expect(await searchXml({ t: 'movie', q: 'Nothing Like This' })).toEqual([]);
         // RSS style "everything" queries do not dump the catalogue
         expect(await searchXml({ q: '*' })).toEqual([]);
@@ -112,7 +112,7 @@ describe('Sonarr/Radarr flow', () => {
 
     it('Sonarr style search returns the requested episodes, fetched lazily from the provider', async () => {
         const one = await searchXml({ t: 'tvsearch', q: 'Cool Show', season: '1', ep: '2', cat: '5000,5040' });
-        expect(one.map((f) => f.title)).toEqual(['Cool.Show.S01E02.Two.WEBDL-VOD']);
+        expect(one.map((f) => f.title)).toEqual(['Cool.Show.S01E02.Two.WEBDL.1080p-VOD']);
         const season = await searchXml({ t: 'tvsearch', q: 'Cool Show', season: '1' });
         expect(season).toHaveLength(2);
         expect(await searchXml({ t: 'tvsearch', q: 'Cool Show', season: '3' })).toEqual([]);
@@ -122,7 +122,7 @@ describe('Sonarr/Radarr flow', () => {
 
     it('web search explodes a series into episodes, tagged with their source', async () => {
         const results = await vodArrService.search({ q: 'Cool Show', explodeSeries: true });
-        expect(results.map((r) => r.nzbName)).toEqual(['Cool.Show.S01E01.Pilot.WEBDL-VOD', 'Cool.Show.S01E02.Two.WEBDL-VOD']);
+        expect(results.map((r) => r.nzbName)).toEqual(['Cool.Show.S01E01.Pilot.WEBDL.1080p-VOD', 'Cool.Show.S01E02.Two.WEBDL.1080p-VOD']);
         expect(results[0]).toMatchObject({ channel: 'Xt', type: 'TV', series: 1, episode: 1 });
         expect(results[0].vodItemId).toBeTruthy();
         const films = await vodArrService.search({ q: 'Dune', explodeSeries: true });
@@ -165,7 +165,7 @@ describe('Sonarr/Radarr flow', () => {
         const added = await grab(second.link);
         expect(added.body.status).toBe(true);
         await waitIdle();
-        expect(fs.readdirSync(complete)).toEqual(['Cool.Show.S01E02.Two.WEBDL-VOD.mp4']);
+        expect(fs.readdirSync(complete)).toEqual(['Cool.Show.S01E02.Two.WEBDL.1080p-VOD.mp4']);
 
         // The source disappears between search and grab
         const [movie] = await searchXml({ t: 'movie', q: 'Dune 1984' });

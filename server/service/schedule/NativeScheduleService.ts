@@ -29,17 +29,26 @@ const MAX_RETRY_DELAY_MS = 30 * 1000;
 const PERMANENT_STATUSES = [404, 410];
 const RETRYABLE_NETWORK_CODES = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED'];
 
+// Programme details are cached by pid so a refresh only fetches programmes it has not seen before
+const DETAILS_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+
+// Progress is logged every this many percent
+const PROGRESS_LOG_STEP_PERCENT = 10;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class NativeScheduleService implements AbstractScheduleService {
     scheduleCache: CacheService<IPlayerSearchResult[]> = new CacheService('schedule_cache', FEED_RETENTION_SECONDS);
     cacheTime: CacheService<number> = new CacheService('schedule_cache_time', FEED_RETENTION_SECONDS);
+    detailsCache: CacheService<IPlayerDetails> = new CacheService('schedule_details_cache', DETAILS_RETENTION_SECONDS);
     caching: boolean = false;
     // Shared keep-alive axios instance for the current refresh (schedule pages and details)
     axiosInstance: Axios = axios;
     lastRefreshAttempt: number = 0;
     // Schedule pages that could not be loaded (after retries) during the current refresh
     failedPages: number = 0;
+    // Schedule pages fetched during the current refresh
+    pagesFetched: number = 0;
     retryBaseDelayMs: number = 1000;
     // Channels already reported as missing, so the warning is logged once rather than on every refresh
     missingChannelsWarned: Set<string> = new Set();
@@ -61,6 +70,7 @@ class NativeScheduleService implements AbstractScheduleService {
 
     async #refresh(): Promise<void> {
         this.failedPages = 0;
+        this.pagesFetched = 0;
         // Create a single axios instance with keep-alive agent, shared by schedule pages and details
         const axiosInstance = axios.create({ httpsAgent: new https.Agent({ keepAlive: true }) });
         this.axiosInstance = axiosInstance;
@@ -71,10 +81,23 @@ class NativeScheduleService implements AbstractScheduleService {
         const dupedPids = await Promise.all(ChannelSchedule.map(channel => scheduleLimit(() => this.getChannelPids(channel, rssHours))));
         const pids = [...new Set(dupedPids.flat())];
 
-        const chunks = splitArrayIntoChunks(pids, 5);
+        loggingService.log(`Fetched ${this.pagesFetched} schedule pages (${this.failedPages} failed), found ${pids.length} programmes.`);
+
         const chunkInfos: IPlayerDetails[] = [];
+        const uncachedPids: string[] = [];
+        for (const pid of pids) {
+            const cached = await this.detailsCache.get(pid);
+            if (cached) {
+                chunkInfos.push(cached);
+            } else {
+                uncachedPids.push(pid);
+            }
+        }
+        const cachedCount = chunkInfos.length;
+
+        const chunks = splitArrayIntoChunks(uncachedPids, 5);
         let completed = 0;
-        const barLength = 20;
+        let lastLoggedPercent = 0;
 
         const chunkLimit = pLimit(10);
         await Promise.all(
@@ -82,19 +105,21 @@ class NativeScheduleService implements AbstractScheduleService {
                 try {
                     const results = await iplayerDetailsService.details(chunk, axiosInstance);
                     chunkInfos.push(...results);
+                    await Promise.all(results.map((info) => this.detailsCache.set(info.pid, info)));
                 } catch (error) {
                     loggingService.error(`Error fetching details for chunk ${chunk}: ${error}`);
                 }
 
                 completed++;
                 const percent = Math.round((completed / chunks.length) * 100);
-                const filledLength = Math.round((barLength * completed) / chunks.length);
-                const bar = '█'.repeat(filledLength) + '-'.repeat(barLength - filledLength);
-                loggingService.log(`Progress: [${bar}] ${percent}% (${completed}/${chunks.length})`);
+                if (percent - lastLoggedPercent >= PROGRESS_LOG_STEP_PERCENT || completed === chunks.length) {
+                    lastLoggedPercent = percent;
+                    loggingService.log(`Progress: ${percent}% (${completed}/${chunks.length})`);
+                }
             }))
         );
 
-        loggingService.log(`Fetched details for ${chunkInfos.length} programmes.`);
+        loggingService.log(`Fetched details for ${chunkInfos.length} programmes (${cachedCount} from cache).`);
 
         const results: IPlayerSearchResult[] = await Promise.all(
             chunkInfos.map(async (info: IPlayerDetails) => {
@@ -177,7 +202,7 @@ class NativeScheduleService implements AbstractScheduleService {
         return results;
     }
 
-    async getChannelPids({ id, name }: ChannelDefinition, rssHours: string): Promise<string[]> {
+    async getChannelPids({ id }: ChannelDefinition, rssHours: string): Promise<string[]> {
         const hours = parseInt(rssHours);
         const days = Math.ceil(hours / 24);
 
@@ -195,7 +220,6 @@ class NativeScheduleService implements AbstractScheduleService {
 
             const url = `https://www.bbc.co.uk/schedules/${id}/${year}/${month}/${day}`;
 
-            loggingService.log(`Fetching schedule for ${name} on ${year}-${month}-${day}... ${url}`);
             const pids = await this.getPidsFromSchedulePage(url);
             pids.forEach(pid => allPids.add(pid));
         }
@@ -206,6 +230,7 @@ class NativeScheduleService implements AbstractScheduleService {
     async getPidsFromSchedulePage(url: string): Promise<string[]> {
         try {
             const data = await this.#fetchWithRetry(url);
+            this.pagesFetched++;
             return parseSchedulePage(data, url);
         } catch (error: any) {
             if (PERMANENT_STATUSES.includes(error?.response?.status)) {

@@ -411,6 +411,7 @@ Playlist contents, provider responses and redirect targets are untrusted.
 | VOD_SYNC_SCHEDULE          | Cron expression for catalogue sync (default `0 */6 * * *`)                          |
 | VOD_SYNC_CONCURRENCY       | Sources synchronised at the same time (default `2`)                                 |
 | VOD_MAX_ITEMS_PER_SOURCE   | Catalogue size limit per source (default `250000`)                                  |
+| VOD_DEFAULT_QUALITY        | Resolution reported to Sonarr/Radarr when a VOD item's quality isn't detected (default `1080p`) |
 | VOD_ALLOW_PRIVATE_NETWORKS | `true` to let media/redirect URLs point at private addresses (default `false`)      |
 | SECRET_KEY                 | Optional key used to encrypt source credentials                                     |
 

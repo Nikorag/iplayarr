@@ -29,6 +29,9 @@ const MAX_RETRY_DELAY_MS = 30 * 1000;
 const PERMANENT_STATUSES = [404, 410];
 const RETRYABLE_NETWORK_CODES = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED'];
 
+// Progress is logged every this many percent
+const PROGRESS_LOG_STEP_PERCENT = 10;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class NativeScheduleService implements AbstractScheduleService {
@@ -38,6 +41,8 @@ class NativeScheduleService implements AbstractScheduleService {
     lastRefreshAttempt: number = 0;
     // Schedule pages that could not be loaded (after retries) during the current refresh
     failedPages: number = 0;
+    // Schedule pages fetched during the current refresh
+    pagesFetched: number = 0;
     retryBaseDelayMs: number = 1000;
     // Channels already reported as missing, so the warning is logged once rather than on every refresh
     missingChannelsWarned: Set<string> = new Set();
@@ -58,6 +63,7 @@ class NativeScheduleService implements AbstractScheduleService {
 
     async #refresh(): Promise<void> {
         this.failedPages = 0;
+        this.pagesFetched = 0;
         const { sizeFactor } = await getQualityProfile();
 
         const rssHours: string = (await configService.getParameter(IplayarrParameter.RSS_FEED_HOURS)) as string;
@@ -65,10 +71,12 @@ class NativeScheduleService implements AbstractScheduleService {
         const dupedPids = await Promise.all(ChannelSchedule.map(channel => scheduleLimit(() => this.getChannelPids(channel, rssHours))));
         const pids = [...new Set(dupedPids.flat())];
 
+        loggingService.log(`Fetched ${this.pagesFetched} schedule pages (${this.failedPages} failed), found ${pids.length} programmes.`);
+
         const chunks = splitArrayIntoChunks(pids, 5);
         const chunkInfos: IPlayerDetails[] = [];
         let completed = 0;
-        const barLength = 20;
+        let lastLoggedPercent = 0;
 
         // Create a single axios instance with keep-alive agent
         const agent = new https.Agent({ keepAlive: true });
@@ -86,9 +94,10 @@ class NativeScheduleService implements AbstractScheduleService {
 
                 completed++;
                 const percent = Math.round((completed / chunks.length) * 100);
-                const filledLength = Math.round((barLength * completed) / chunks.length);
-                const bar = '█'.repeat(filledLength) + '-'.repeat(barLength - filledLength);
-                loggingService.log(`Progress: [${bar}] ${percent}% (${completed}/${chunks.length})`);
+                if (percent - lastLoggedPercent >= PROGRESS_LOG_STEP_PERCENT || completed === chunks.length) {
+                    lastLoggedPercent = percent;
+                    loggingService.log(`Progress: ${percent}% (${completed}/${chunks.length})`);
+                }
             }))
         );
 
@@ -175,7 +184,7 @@ class NativeScheduleService implements AbstractScheduleService {
         return results;
     }
 
-    async getChannelPids({ id, name }: ChannelDefinition, rssHours: string): Promise<string[]> {
+    async getChannelPids({ id }: ChannelDefinition, rssHours: string): Promise<string[]> {
         const hours = parseInt(rssHours);
         const days = Math.ceil(hours / 24);
 
@@ -193,7 +202,6 @@ class NativeScheduleService implements AbstractScheduleService {
 
             const url = `https://www.bbc.co.uk/schedules/${id}/${year}/${month}/${day}`;
 
-            loggingService.log(`Fetching schedule for ${name} on ${year}-${month}-${day}... ${url}`);
             const pids = await this.getPidsFromSchedulePage(url);
             pids.forEach(pid => allPids.add(pid));
         }
@@ -204,6 +212,7 @@ class NativeScheduleService implements AbstractScheduleService {
     async getPidsFromSchedulePage(url: string): Promise<string[]> {
         try {
             const data = await this.#fetchWithRetry(url);
+            this.pagesFetched++;
             return parseSchedulePage(data, url);
         } catch (error: any) {
             if (PERMANENT_STATUSES.includes(error?.response?.status)) {

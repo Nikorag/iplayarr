@@ -332,6 +332,10 @@ One global setting (**Settings → VOD**, `VOD_DOWNLOAD_MODE`) decides what "dow
 
 Files go into the complete directory, organised for media servers: `Movies/Title.Year/Title.Year.mkv` and `TV/Show/Season 01/Show.S01E02.Episode.Title.mkv` (or `.strm`). An existing video is never overwritten; an existing STRM with an outdated link is replaced.
 
+#### Subtitles
+
+In FFmpeg mode, any **text subtitle tracks** inside the source (SubRip, ASS, WebVTT, `mov_text`...) are also saved as SRT files beside the video, named for Sonarr and Radarr's **Import Extra Files** and for media servers: `<video name>.eng.srt`, `<video name>.eng.sdh.srt` (hearing impaired), `<video name>.pol.forced.srt`. They are written in the same pass as the video, so nothing is downloaded twice. Picture based tracks (PGS, DVD) can't be converted and are skipped. A subtitle problem is logged and never fails the download.
+
 #### What goes inside a STRM file
 
 Providers do not all behave the same, and some generate short-lived URLs. For example one real provider answers `405` to `HEAD`, answers `GET` on its token URL with a `301` to a generated, token-free URL, and serves that with `206` range responses. A STRM file must not hold such a generated URL, as it would stop working. `VOD_STRM_URL` makes the trade-off explicit:

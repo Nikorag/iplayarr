@@ -227,6 +227,13 @@
             :error="validationErrors.config?.VOD_MAX_ITEMS_PER_SOURCE"
         />
         <SelectInput
+            v-model="config.VOD_DEFAULT_QUALITY"
+            name="Default Quality"
+            tooltip="Resolution reported to Sonarr and Radarr for VOD items whose quality can't be detected. Without one they are treated as WEBDL-480p."
+            :error="validationErrors.config?.VOD_DEFAULT_QUALITY"
+            :options="vodQualities"
+        />
+        <SelectInput
             v-model="config.VOD_ALLOW_PRIVATE_NETWORKS"
             name="Allow Private Networks"
             tooltip="Allow media and redirect URLs on private networks. The address you enter for a source itself is always allowed."
@@ -361,6 +368,13 @@ const liveTvUrl = (file) => `${window.location.origin}${getBasePath()}/tv/${conf
 const vodModes = ref([
     { key: 'ffmpeg', value: 'FFmpeg (download the video)' },
     { key: 'strm', value: 'STRM (create a link file)' },
+]);
+
+const vodQualities = ref([
+    { key: '2160p', value: '2160p (4K)' },
+    { key: '1080p', value: '1080p' },
+    { key: '720p', value: '720p' },
+    { key: '480p', value: '480p' },
 ]);
 
 const strmUrlModes = ref([

@@ -37,7 +37,7 @@ class TaskService {
                 const nativeSearchEnabled = await configService.getParameter(IplayarrParameter.NATIVE_SEARCH);
                 // Nothing awaits these, so a rejection would otherwise be unhandled and crash the process
                 scheduleFacade
-                    .refreshCache()
+                    .refreshCache(false)
                     .then(() => {
                         if (nativeSearchEnabled == 'false') {
                             return episodeCacheService.recacheAllSeries();

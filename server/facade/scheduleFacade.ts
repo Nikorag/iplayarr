@@ -7,10 +7,10 @@ import { IplayarrParameter } from '../types/IplayarrParameters';
 import { IPlayerSearchResult } from '../types/IPlayerSearchResult';
 
 class ScheduleFacade {
-    async refreshCache () : Promise<void> {
+    async refreshCache (force: boolean = true) : Promise<void> {
         const service = await this.#getService();
         try {
-            await service.refreshCache();
+            await service.refreshCache(force);
         } catch (error) {
             metricsService.recordRefresh(error);
             throw error;

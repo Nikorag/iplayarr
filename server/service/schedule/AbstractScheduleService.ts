@@ -1,6 +1,6 @@
 import { IPlayerSearchResult } from '../../types/IPlayerSearchResult';
 
 export interface AbstractScheduleService {
-    refreshCache () : Promise<void>;
+    refreshCache (force?: boolean) : Promise<void>;
     getFeed () : Promise<IPlayerSearchResult[]>;
 }

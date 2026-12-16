@@ -35,6 +35,7 @@ class NativeScheduleService implements AbstractScheduleService {
     scheduleCache: CacheService<IPlayerSearchResult[]> = new CacheService('schedule_cache', FEED_RETENTION_SECONDS);
     cacheTime: CacheService<number> = new CacheService('schedule_cache_time', FEED_RETENTION_SECONDS);
     caching: boolean = false;
+    lastRefreshFinished: number = 0;
     lastRefreshAttempt: number = 0;
     // Schedule pages that could not be loaded (after retries) during the current refresh
     failedPages: number = 0;
@@ -42,9 +43,15 @@ class NativeScheduleService implements AbstractScheduleService {
     // Channels already reported as missing, so the warning is logged once rather than on every refresh
     missingChannelsWarned: Set<string> = new Set();
 
-    async refreshCache(): Promise<void> {
+    // `force: false` (used by the cron schedule) skips the refresh if one finished very recently, so a
+    // stale-triggered refresh and the cron tick do not run back to back
+    async refreshCache(force: boolean = true): Promise<void> {
         if (this.caching) {
             loggingService.log('A schedule refresh is already running, skipping this one');
+            return;
+        }
+        if (!force && Date.now() - this.lastRefreshFinished < MIN_REFRESH_INTERVAL_MS) {
+            loggingService.log('A schedule refresh finished recently, skipping this one');
             return;
         }
         this.caching = true;
@@ -52,6 +59,7 @@ class NativeScheduleService implements AbstractScheduleService {
         try {
             await this.#refresh();
         } finally {
+            this.lastRefreshFinished = Date.now();
             this.caching = false;
         }
     }

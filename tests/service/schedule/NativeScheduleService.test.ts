@@ -29,6 +29,24 @@ describe('NativeScheduleService', () => {
     });
 
     describe('refreshCache', () => {
+        it('skips a non-forced refresh when one finished recently, but runs a forced one', async () => {
+            const refresh = jest.spyOn(NativeScheduleService as any, 'getChannelPids').mockResolvedValue([]);
+            (Utils.getQualityProfile as jest.Mock).mockResolvedValue({ sizeFactor: 1 });
+            (configService.getParameter as jest.Mock).mockResolvedValue('24');
+            (Utils.splitArrayIntoChunks as jest.Mock).mockImplementation(pids => [pids]);
+            NativeScheduleService.scheduleCache.get = jest.fn().mockResolvedValue(undefined);
+            NativeScheduleService.scheduleCache.set = jest.fn();
+            NativeScheduleService.cacheTime.set = jest.fn();
+
+            NativeScheduleService.lastRefreshFinished = Date.now();
+            await NativeScheduleService.refreshCache(false);
+            expect(refresh).not.toHaveBeenCalled();
+
+            await NativeScheduleService.refreshCache();
+            expect(refresh).toHaveBeenCalled();
+            refresh.mockRestore();
+        });
+
         it('should fetch, process, and cache schedule data', async () => {
             (Utils.getQualityProfile as jest.Mock).mockResolvedValue({ sizeFactor: 1 });
             (configService.getParameter as jest.Mock).mockResolvedValue('24');

@@ -1,7 +1,10 @@
 import fs from 'fs';
+import http from 'http';
+import net from 'net';
 import os from 'os';
 import path from 'path';
 
+import { vodRetryPolicy } from '../../../server/facade/vodDownloadFacade';
 import configService from '../../../server/service/configService';
 import historyService from '../../../server/service/historyService';
 import queueService from '../../../server/service/queueService';
@@ -289,6 +292,83 @@ describe('STRM mode', () => {
         expect((await historyService.getHistory())[0].status).toBe(QueueEntryStatus.COMPLETE);
         // It really did go back to the provider for a new generated URL
         expect(server.hits.some((h) => h.url === '/generated/2.mp4' && h.headers.range !== 'bytes=0-0')).toBe(true);
+    });
+
+    it('waits for an unreachable source without using up retries, and then downloads', async () => {
+        const original = { ...vodRetryPolicy };
+        vodRetryPolicy.unreachableDelaysMs = [200];
+        // A port nothing is listening on yet
+        const reserve = net.createServer();
+        await new Promise<void>((resolve) => reserve.listen(0, '127.0.0.1', resolve));
+        const port = (reserve.address() as net.AddressInfo).port;
+        await new Promise((resolve) => reserve.close(resolve));
+        let late: http.Server | undefined;
+        try {
+            const { db, schema } = jest.requireActual('../../helpers/vodDb').currentDb().orm();
+            await db.update(schema.vodSourceItems).set({ locator: JSON.stringify({ url: `http://127.0.0.1:${port}/x.mp4` }) });
+            const { pid } = await vodDownloadService.enqueue(sourceItemId);
+
+            for (let i = 0; i < 60 && !queueService.getFromQueue(pid)?.note; i++) await new Promise((r) => setTimeout(r, 50));
+            expect(queueService.getFromQueue(pid)?.note).toMatch(/can't be reached/);
+            const [source] = await sourceService.list();
+            expect(source).toMatchObject({ connectionStatus: 'error', lastError: expect.stringMatching(/Unreachable while downloading/) });
+
+            // Stays queued, and well past the point where it would have failed, nothing has been recorded against it
+            await new Promise((r) => setTimeout(r, 800));
+            expect(queueService.getFromQueue(pid)).toBeDefined();
+            expect(await historyService.getHistory()).toEqual([]);
+
+            late = http.createServer((req, res) => serveBytes(req, res, sample));
+            await new Promise<void>((resolve) => late!.listen(port, '127.0.0.1', resolve));
+            await waitForQueueToEmpty();
+            expect(walk(complete)).toHaveLength(1);
+            expect((await historyService.getHistory())[0].status).toBe(QueueEntryStatus.COMPLETE);
+            expect((await sourceService.list())[0]).toMatchObject({ connectionStatus: 'ok' });
+        } finally {
+            Object.assign(vodRetryPolicy, original);
+            await new Promise((resolve) => (late ? late.close(resolve) : resolve(undefined)));
+        }
+    });
+
+    it('gives up on an unreachable source after the waiting budget', async () => {
+        const original = { ...vodRetryPolicy };
+        vodRetryPolicy.unreachableDelaysMs = [100];
+        vodRetryPolicy.unreachableBudgetMs = 300;
+        const reserve = net.createServer();
+        await new Promise<void>((resolve) => reserve.listen(0, '127.0.0.1', resolve));
+        const port = (reserve.address() as net.AddressInfo).port;
+        await new Promise((resolve) => reserve.close(resolve));
+        try {
+            const { db, schema } = jest.requireActual('../../helpers/vodDb').currentDb().orm();
+            await db.update(schema.vodSourceItems).set({ locator: JSON.stringify({ url: `http://127.0.0.1:${port}/x.mp4` }) });
+            await vodDownloadService.enqueue(sourceItemId);
+            await waitForQueueToEmpty();
+            expect((await historyService.getHistory())[0]).toMatchObject({ status: QueueEntryStatus.FAILED, failMessage: expect.stringMatching(/stayed unreachable/) });
+            expect(walk(download)).toEqual([]);
+        } finally {
+            Object.assign(vodRetryPolicy, original);
+        }
+    });
+
+    it('cancelling while waiting for an unreachable source removes the download', async () => {
+        const original = { ...vodRetryPolicy };
+        vodRetryPolicy.unreachableDelaysMs = [60000];
+        const reserve = net.createServer();
+        await new Promise<void>((resolve) => reserve.listen(0, '127.0.0.1', resolve));
+        const port = (reserve.address() as net.AddressInfo).port;
+        await new Promise((resolve) => reserve.close(resolve));
+        try {
+            const { db, schema } = jest.requireActual('../../helpers/vodDb').currentDb().orm();
+            await db.update(schema.vodSourceItems).set({ locator: JSON.stringify({ url: `http://127.0.0.1:${port}/x.mp4` }) });
+            const { pid } = await vodDownloadService.enqueue(sourceItemId);
+            for (let i = 0; i < 60 && !queueService.getFromQueue(pid)?.note; i++) await new Promise((r) => setTimeout(r, 50));
+            queueService.cancelItem(pid);
+            await new Promise((r) => setTimeout(r, 600));
+            expect(queueService.getQueue()).toEqual([]);
+            expect(walk(download)).toEqual([]);
+        } finally {
+            Object.assign(vodRetryPolicy, original);
+        }
     });
 
     it('reports a missing ffmpeg clearly', async () => {

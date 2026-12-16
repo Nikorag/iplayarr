@@ -324,6 +324,19 @@ export async function fetchText(url: string, options: SafeRequestOptions & { max
     return readText(response.stream, options.maxBytes ?? 8 * 1024 * 1024);
 }
 
+const NETWORK_ERROR_CODES = /^(ECONNREFUSED|ECONNRESET|ECONNABORTED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENETDOWN|EPIPE)\b/;
+
+/**
+ * True when the provider could not be reached at all (network down, DNS failing, connection refused or timed out, or
+ * a gateway error), as opposed to it answering and refusing. Such a failure says nothing about the item itself and
+ * usually clears by itself, e.g. when a VPN reconnects.
+ */
+export function isUnreachableError(error: unknown): boolean {
+    if (error instanceof UnsafeUrlError) return false;
+    if (error instanceof HttpStatusError) return error.status >= 502 && error.status <= 504;
+    return NETWORK_ERROR_CODES.test((error as Error)?.message ?? '');
+}
+
 /** Runs `operation`, retrying transient failures (network errors, 5xx, 429) with exponential backoff */
 export async function withRetry<T>(
     operation: () => Promise<T>,

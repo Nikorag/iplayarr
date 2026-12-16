@@ -14,17 +14,17 @@ export interface FfmpegJob {
     proxy?: string;
     /** Keep subtitle tracks (only sensible for Matroska) */
     subtitles: boolean;
+    /** Text subtitle streams of the input to also write out as SRT files, as extra outputs of the same run */
+    subtitleFiles?: { index: number; file: string }[];
 }
 
-/** Argument array only: nothing from a playlist or provider is ever interpreted by a shell */
-export function buildFfmpegArgs(job: FfmpegJob): string[] {
+/** Everything that makes ffmpeg read the input: shared by the download and by the stream probe */
+function inputArgs(job: FfmpegJob): string[] {
     const headerBlock = Object.entries(job.headers ?? {})
         .filter(([name, value]) => /^[A-Za-z0-9-]+$/.test(name) && !/[\r\n]/.test(value))
         .map(([name, value]) => `${name}: ${value}\r\n`)
         .join('');
     return [
-        '-nostdin', '-hide_banner', '-loglevel', 'error', '-nostats',
-        '-progress', 'pipe:1',
         // Only ever speak http(s): no file:, concat:, data: or other protocols a hostile playlist could name
         '-protocol_whitelist', 'http,https,tcp,tls,crypto',
         '-user_agent', job.userAgent ?? 'iPlayarr',
@@ -34,12 +34,100 @@ export function buildFfmpegArgs(job: FfmpegJob): string[] {
         '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '10',
         '-rw_timeout', '30000000',
         '-i', job.inputUrl,
+    ];
+}
+
+/** Argument array only: nothing from a playlist or provider is ever interpreted by a shell */
+export function buildFfmpegArgs(job: FfmpegJob): string[] {
+    return [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-nostats',
+        '-progress', 'pipe:1',
+        ...inputArgs(job),
         '-map', '0:v?', '-map', '0:a?', ...(job.subtitles ? ['-map', '0:s?'] : []),
         // Copy the original streams: no transcoding, no quality loss, almost no CPU
         '-c', 'copy', ...(job.subtitles ? ['-c:s', 'copy'] : []),
         '-f', job.format,
         '-y', job.outputFile,
+        // Subtitles as SRT files beside the video, read in the same pass so the media is only downloaded once
+        ...(job.subtitleFiles ?? []).flatMap(({ index, file }) => ['-map', `0:${index}`, '-c:s', 'srt', '-f', 'srt', file]),
     ];
+}
+
+export interface SubtitleStream {
+    /** Stream index in the input, for `-map 0:<index>` */
+    index: number;
+    /** ISO 639-2 code as ffmpeg reports it, when the file says */
+    language?: string;
+    codec: string;
+    hearingImpaired: boolean;
+    forced: boolean;
+}
+
+/** Text based subtitles that ffmpeg can turn into SRT. Picture based ones (PGS, DVD, DVB) can't be. */
+const TEXT_SUBTITLE_CODECS = new Set(['subrip', 'srt', 'ass', 'ssa', 'mov_text', 'webvtt', 'text', 'subviewer', 'subviewer1', 'microdvd', 'jacosub', 'realtext', 'sami', 'stl', 'ttml']);
+const STREAM_LINE = /^\s*Stream #\d+:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?[^:]*: Subtitle: (\w+)(.*)$/;
+const SDH_TITLE = /\b(sdh|cc|hearing|deaf)\b/i;
+
+/** Reads the subtitle streams out of `ffmpeg -i <input>`'s description of its input (written to stderr) */
+export function parseSubtitleStreams(output: string): SubtitleStream[] {
+    const streams: SubtitleStream[] = [];
+    let current: SubtitleStream | undefined;
+    for (const line of output.split(/\r?\n/)) {
+        const stream = STREAM_LINE.exec(line);
+        if (stream) {
+            const [, index, language, codec, rest] = stream;
+            current = {
+                index: Number(index),
+                language: language && language !== 'und' ? language.toLowerCase() : undefined,
+                codec: codec.toLowerCase(),
+                hearingImpaired: /hearing impaired|\bcaptions\b/i.test(rest),
+                forced: /\(forced\)/.test(rest),
+            };
+            streams.push(current);
+        } else if (/^\s*Stream #/.test(line)) {
+            current = undefined;
+        } else if (current) {
+            const title = /^\s+title\s*:\s*(.*)$/i.exec(line);
+            if (title && SDH_TITLE.test(title[1])) current.hearingImpaired = true;
+        }
+    }
+    return streams.filter(({ codec }) => TEXT_SUBTITLE_CODECS.has(codec));
+}
+
+/** `eng`, `eng.sdh`, `pol.forced`: the part of an SRT's name that tells a media server what it is. Unique among `used`. */
+export function subtitleSuffix(stream: SubtitleStream, used: Set<string>): string {
+    const base = [stream.language && /^[a-z]{2,3}(-[a-z0-9]+)?$/.test(stream.language) ? stream.language : 'und', stream.hearingImpaired ? 'sdh' : undefined, stream.forced ? 'forced' : undefined]
+        .filter(Boolean)
+        .join('.');
+    let suffix = base;
+    for (let n = 2; used.has(suffix); n++) suffix = `${base}.${n}`;
+    used.add(suffix);
+    return suffix;
+}
+
+/** Asks ffmpeg what the input holds (it reads only the start of the file). Never throws: no answer means no subtitles. */
+export function probeSubtitleStreams(job: FfmpegJob, onSpawn?: (child: ChildProcess) => void, timeoutMs = 20000): Promise<SubtitleStream[]> {
+    return new Promise((resolve) => {
+        let output = '';
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(parseSubtitleStreams(output));
+        };
+        const child = spawn(job.executable, ['-nostdin', '-hide_banner', '-nostats', ...inputArgs(job)], { stdio: ['ignore', 'ignore', 'pipe'] });
+        onSpawn?.(child);
+        const timer = setTimeout(() => {
+            output = '';
+            child.kill('SIGKILL');
+        }, timeoutMs);
+        child.stderr?.on('data', (data) => {
+            if (output.length < 262144) output += data.toString();
+        });
+        child.on('error', finish);
+        child.on('close', finish);
+    });
 }
 
 export class ProgressTracker {

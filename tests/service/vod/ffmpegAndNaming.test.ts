@@ -1,6 +1,6 @@
 import path from 'path';
 
-import { buildFfmpegArgs, classifyFfmpegError, ProgressTracker } from '../../../server/service/vod/ffmpegRunner';
+import { buildFfmpegArgs, classifyFfmpegError, parseSubtitleStreams, ProgressTracker, subtitleSuffix } from '../../../server/service/vod/ffmpegRunner';
 import { outputContainer, resolveInside, sanitiseSegment, vodNaming } from '../../../server/service/vod/vodNaming';
 
 describe('buildFfmpegArgs', () => {
@@ -31,6 +31,47 @@ describe('buildFfmpegArgs', () => {
     it('keeps subtitles only for Matroska', () => {
         expect(buildFfmpegArgs({ ...base, subtitles: true })).toContain('0:s?');
         expect(buildFfmpegArgs(base)).not.toContain('0:s?');
+    });
+});
+
+describe('subtitle streams', () => {
+    const description = `
+Input #0, matroska,webm, from 'http://x/a.mkv':
+  Stream #0:0: Video: h264 (High), yuv420p, 1920x1080
+  Stream #0:1(eng): Audio: aac, 48000 Hz, stereo
+  Stream #0:2(eng): Subtitle: subrip (default)
+  Stream #0:3(eng): Subtitle: subrip (hearing impaired)
+  Stream #0:4(pol): Subtitle: subrip (forced)
+  Stream #0:5(fre): Subtitle: hdmv_pgs_subtitle
+  Stream #0:6[0x4](ger): Subtitle: ass
+    Metadata:
+      title           : Deutsch SDH
+  Stream #0:7: Subtitle: mov_text (tx3g / 0x67337874)
+  Stream #0:8(und): Subtitle: webvtt
+`;
+
+    it('finds the text subtitle streams, skipping picture based ones', () => {
+        const streams = parseSubtitleStreams(description);
+        expect(streams.map((s) => [s.index, s.language, s.hearingImpaired, s.forced])).toEqual([
+            [2, 'eng', false, false],
+            [3, 'eng', true, false],
+            [4, 'pol', false, true],
+            [6, 'ger', true, false],
+            [7, undefined, false, false],
+            [8, undefined, false, false],
+        ]);
+    });
+
+    it('names each file by language, sdh and forced, uniquely', () => {
+        const used = new Set<string>();
+        const names = parseSubtitleStreams(description).map((stream) => subtitleSuffix(stream, used));
+        expect(names).toEqual(['eng', 'eng.sdh', 'pol.forced', 'ger.sdh', 'und', 'und.2']);
+    });
+
+    it('adds one SRT output per subtitle stream after the main output', () => {
+        const args = buildFfmpegArgs({ executable: 'ffmpeg', inputUrl: 'http://h/a.mp4', outputFile: '/w/o.mp4', format: 'mp4', subtitles: false, subtitleFiles: [{ index: 2, file: '/w/s0.srt' }, { index: 5, file: '/w/s1.srt' }] });
+        const tail = args.slice(args.indexOf('/w/o.mp4') + 1);
+        expect(tail).toEqual(['-map', '0:2', '-c:s', 'srt', '-f', 'srt', '/w/s0.srt', '-map', '0:5', '-c:s', 'srt', '-f', 'srt', '/w/s1.srt']);
     });
 });
 
